@@ -1,0 +1,1342 @@
+#!/usr/bin/env python3
+"""Build a polished, mobile-first standalone HTML viewer from spring-core-lecture markdown files."""
+
+import html
+import json
+import os
+import re
+from pathlib import Path
+
+SRC_DIR = Path(__file__).resolve().parent
+OUT_FILE = SRC_DIR / "index.html"
+
+CHAPTERS = [
+    ("intro", "README.md", "🏠", "강의 소개 & 로드맵", "소개"),
+    ("ch01", "01-oop-and-spring.md", "1강", "객체 지향 설계와 스프링", "1강. OOP & 스프링"),
+    ("ch02", "02-domain-design-example.md", "2강", "순수 Java 카페 도메인 예제", "2강. 순수 Java 예제"),
+    ("ch03", "03-oop-principles-and-di.md", "3강", "객체 지향 원리 적용 (IoC/DI)", "3강. IoC/DI & 스프링"),
+    ("ch04", "04-spring-container-and-beans.md", "4강", "스프링 컨테이너와 스프링 빈", "4강. 컨테이너와 빈"),
+    ("ch05", "05-singleton-container.md", "5강", "싱글톤 컨테이너 & CGLIB", "5강. 싱글톤 컨테이너"),
+    ("ch06", "06-component-scan.md", "6강", "컴포넌트 스캔", "6강. 컴포넌트 스캔"),
+    ("ch07", "07-dependency-injection.md", "7강", "의존관계 자동 주입", "7강. 의존관계 주입"),
+    ("ch08", "08-bean-lifecycle-callback.md", "8강", "빈 생명주기 콜백", "8강. 빈 생명주기"),
+    ("ch09", "09-bean-scope-and-proxy.md", "9강", "빈 스코프와 프록시", "9강. 빈 스코프"),
+    ("ch10", "10-practical-deep-dive-and-interview.md", "부록", "실무 아키텍처 & 면접 Q&A", "부록. 실무 & 면접"),
+]
+
+FILE_TO_ID = {fname: cid for cid, fname, *_ in CHAPTERS}
+
+
+def highlight_java(code: str) -> str:
+    """Simple, deterministic build-time syntax highlighter for Java (works 100% offline)."""
+    escaped = html.escape(code)
+    token_pattern = re.compile(
+        r'(?P<comment>//[^\n]*|/\*[\s\S]*?\*/)'
+        r'|(?P<string>"(?:\\.|[^"\\])*")'
+        r'|(?P<annotation>@[A-Za-z_][A-Za-z0-9_]*)'
+        r'|(?P<keyword>\b(?:public|private|protected|class|interface|enum|extends|implements|new|return|if|else|for|while|try|catch|finally|throw|throws|static|final|void|int|long|boolean|double|float|import|package|this|super|null|true|false|volatile)\b)'
+        r'|(?P<number>\b\d+[Ll]?\b)'
+    )
+
+    def repl(m: re.Match) -> str:
+        kind = m.lastgroup
+        val = m.group(0)
+        return f'<span class="tok-{kind}">{val}</span>'
+
+    return token_pattern.sub(repl, escaped)
+
+
+def highlight_yaml(code: str) -> str:
+    lines_out = []
+    for line in code.splitlines():
+        m = re.match(r'^(\s*)([A-Za-z0-9_.-]+)(:)(\s*)(.*)$', line)
+        if m:
+            indent, key, colon, sp, val = m.groups()
+            val_html = f'<span class="tok-string">{html.escape(val)}</span>' if val else ""
+            lines_out.append(
+                f'{indent}<span class="tok-annotation">{html.escape(key)}</span>{colon}{sp}{val_html}'
+            )
+        else:
+            lines_out.append(html.escape(line))
+    return "\n".join(lines_out)
+
+
+def render_inline(text: str) -> str:
+    """Render inline markdown safely: code spans, links, bold, italic."""
+    # 1. Extract inline code spans first so inner chars aren't touched
+    code_placeholders = []
+
+    def save_code(m: re.Match) -> str:
+        idx = len(code_placeholders)
+        code_placeholders.append(f'<code>{html.escape(m.group(1))}</code>')
+        return f"\x00CODE{idx}\x00"
+
+    text = re.sub(r'`([^`]+)`', save_code, text)
+
+    # 2. Extract markdown links [label](href)
+    link_placeholders = []
+
+    def save_link(m: re.Match) -> str:
+        label_raw, href = m.group(1), m.group(2).strip()
+        label = render_inline_no_links(label_raw)
+        # Rewrite internal .md links to JS chapter switches
+        clean_href = href.lstrip("./")
+        if clean_href in FILE_TO_ID:
+            cid = FILE_TO_ID[clean_href]
+            tag = f'<a href="#{cid}" class="chapter-link" data-chapter="{cid}">{label}</a>'
+        else:
+            tag = f'<a href="{html.escape(href)}" target="_blank" rel="noopener">{label}</a>'
+        idx = len(link_placeholders)
+        link_placeholders.append(tag)
+        return f"\x00LINK{idx}\x00"
+
+    text = re.sub(r'\[([^\]]+)\]\(([^)]+)\)', save_link, text)
+
+    # 3. Escape remaining HTML
+    text = render_inline_no_links(text)
+
+    # 4. Restore links and code spans
+    for idx, tag in enumerate(link_placeholders):
+        text = text.replace(f"\x00LINK{idx}\x00", tag)
+    for idx, tag in enumerate(code_placeholders):
+        text = text.replace(f"\x00CODE{idx}\x00", tag)
+
+    return text
+
+
+def render_inline_no_links(text: str) -> str:
+    text = html.escape(text)
+    # Bold **...**
+    text = re.sub(r'\*\*(.+?)\*\*', r'<strong>\1</strong>', text)
+    # Italic *...* (avoid matching inside words or math)
+    text = re.sub(r'(?<!\*)\*(?!\s)(.+?)(?<!\s)\*(?!\*)', r'<em>\1</em>', text)
+    return text
+
+
+def parse_markdown(md: str, chapter_id: str) -> tuple[str, list[dict]]:
+    """Parse our lecture markdown into clean semantic HTML + list of H2 headings for quick jump."""
+    lines = md.splitlines()
+    out = []
+    headings = []
+    i = 0
+    n = len(lines)
+    code_counter = 0
+
+    def is_table_sep(line: str) -> bool:
+        s = line.strip()
+        return bool(re.match(r'^\|?(\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?$', s))
+
+    def split_table_row(line: str) -> list[str]:
+        s = line.strip()
+        if s.startswith("|"):
+            s = s[1:]
+        if s.endswith("|"):
+            s = s[:-1]
+        return [c.strip() for c in s.split("|")]
+
+    while i < n:
+        line = lines[i]
+        stripped = line.strip()
+
+        # Blank line
+        if not stripped:
+            i += 1
+            continue
+
+        # Skip bottom nav links like "👉 다음 강의:" or "⬅️ [전체 목차..." since we have native bottom nav
+        if stripped.startswith("👉 다음 강의:") or stripped.startswith("👉 마지막 부록:") or stripped.startswith("⬅️ [전체 목차"):
+            i += 1
+            continue
+
+        # Fenced code block
+        if stripped.startswith("```"):
+            lang = stripped[3:].strip().lower()
+            code_lines = []
+            i += 1
+            while i < n and not lines[i].strip().startswith("```"):
+                code_lines.append(lines[i])
+                i += 1
+            i += 1  # consume closing ```
+            raw_code = "\n".join(code_lines)
+
+            if lang == "mermaid":
+                # Escape Java generics like <String, DiscountPolicy> so Mermaid HTML labels display them
+                mermaid_src = re.sub(r'<([A-Z][^>]*)>', r'&lt;\1&gt;', raw_code)
+                b64_safe = html.escape(mermaid_src, quote=True)
+                out.append(
+                    f'<div class="mermaid-card">'
+                    f'<div class="mermaid-label">📊 다이어그램 (좌우 스크롤 가능)</div>'
+                    f'<div class="mermaid-scroll"><div class="mermaid" data-source="{b64_safe}">{html.escape(raw_code)}</div></div>'
+                    f'</div>'
+                )
+            else:
+                code_counter += 1
+                if lang == "java":
+                    highlighted = highlight_java(raw_code)
+                    badge = "Java"
+                elif lang in ("yaml", "yml"):
+                    highlighted = highlight_yaml(raw_code)
+                    badge = "YAML"
+                elif lang == "text":
+                    highlighted = html.escape(raw_code)
+                    badge = "Output"
+                else:
+                    highlighted = html.escape(raw_code)
+                    badge = lang.upper() if lang else "Code"
+
+                out.append(
+                    f'<div class="code-block">'
+                    f'<div class="code-header">'
+                    f'<span class="code-lang">{badge}</span>'
+                    f'<button type="button" class="copy-btn" onclick="copyCode(this)">복사</button>'
+                    f'</div>'
+                    f'<pre><code>{highlighted}</code></pre>'
+                    f'</div>'
+                )
+            continue
+
+        # Raw <details> / </details> / <summary>
+        if stripped.startswith("<details") or stripped == "</details>":
+            if stripped.startswith("<details"):
+                out.append('<details class="quiz-answer">')
+            else:
+                out.append("</details>")
+            i += 1
+            continue
+        if stripped.startswith("<summary>"):
+            inner = re.sub(r'^<summary>(.*)</summary>$', r'\1', stripped)
+            out.append(f'<summary>{html.escape(inner)}</summary>')
+            i += 1
+            continue
+
+        # Horizontal rule
+        if re.match(r'^-{3,}$', stripped):
+            out.append("<hr/>")
+            i += 1
+            continue
+
+        # Headings # .. ####
+        hm = re.match(r'^(#{1,4})\s+(.+)$', stripped)
+        if hm:
+            level = len(hm.group(1))
+            title_raw = hm.group(2).strip()
+            title_html = render_inline(title_raw)
+            hid = f"{chapter_id}-h{len(headings)}"
+            is_deep = "심화" in title_raw or "🔥" in title_raw
+            cls = ' class="deep-dive-heading"' if (level == 2 and is_deep) else ""
+            if level == 2:
+                headings.append({"id": hid, "text": title_raw, "deep": is_deep})
+                out.append(f'<h2 id="{hid}"{cls}>{title_html}</h2>')
+            else:
+                out.append(f'<h{level}>{title_html}</h{level}>')
+            i += 1
+            continue
+
+        # Blockquote (> ...)
+        if stripped.startswith(">"):
+            bq_lines = []
+            while i < n and lines[i].strip().startswith(">"):
+                bq_lines.append(re.sub(r'^>\s?', '', lines[i].strip()))
+                i += 1
+            bq_html = "<br/>".join(render_inline(l) for l in bq_lines if l)
+            # Detect callout tone
+            cls = "callout"
+            if any(k in bq_lines[0] for k in ("⚠️", "🚨", "💥")):
+                cls += " callout-warn"
+            elif any(k in bq_lines[0] for k in ("💡", "✨", "📌", "🌟")):
+                cls += " callout-tip"
+            out.append(f'<blockquote class="{cls}">{bq_html}</blockquote>')
+            continue
+
+        # Table
+        if "|" in stripped and i + 1 < n and is_table_sep(lines[i + 1]):
+            headers = split_table_row(line)
+            i += 2  # skip header + separator
+            rows = []
+            while i < n and lines[i].strip().startswith("|"):
+                rows.append(split_table_row(lines[i]))
+                i += 1
+            th_html = "".join(f"<th>{render_inline(h)}</th>" for h in headers)
+            tr_html = "".join(
+                "<tr>" + "".join(f"<td>{render_inline(c)}</td>" for c in r) + "</tr>"
+                for r in rows
+            )
+            out.append(
+                f'<div class="table-wrap"><table><thead><tr>{th_html}</tr></thead>'
+                f'<tbody>{tr_html}</tbody></table></div>'
+            )
+            continue
+
+        # Lists (unordered - / * or ordered 1. 2.) with 1 level of nesting support
+        if re.match(r'^(\s*)([-*]|\d+\.)\s+', line):
+            list_html, i = parse_list(lines, i)
+            out.append(list_html)
+            continue
+
+        # Paragraph (collect contiguous plain lines)
+        para_lines = []
+        while i < n:
+            cur = lines[i]
+            cs = cur.strip()
+            if (
+                not cs
+                or cs.startswith(("#", ">", "```", "<details", "</details", "<summary"))
+                or re.match(r'^-{3,}$', cs)
+                or re.match(r'^(\s*)([-*]|\d+\.)\s+', cur)
+                or ("|" in cs and i + 1 < n and is_table_sep(lines[i + 1]))
+                or cs.startswith(("👉 다음 강의:", "👉 마지막 부록:", "⬅️ [전체 목차"))
+            ):
+                break
+            para_lines.append(cs)
+            i += 1
+        out.append(f'<p>{" ".join(render_inline(p) for p in para_lines)}</p>')
+
+    return "\n".join(out), headings
+
+
+def parse_list(lines: list[str], start: int) -> tuple[str, int]:
+    """Parse nested markdown lists cleanly."""
+    n = len(lines)
+    i = start
+    first_m = re.match(r'^(\s*)([-*]|\d+\.)\s+(.*)$', lines[i])
+    base_indent = len(first_m.group(1))
+    is_ordered = first_m.group(2).endswith(".")
+    tag = "ol" if is_ordered else "ul"
+    items = []
+
+    while i < n:
+        line = lines[i]
+        if not line.strip():
+            # Peek ahead: if next non-empty line is same list level, keep going? Usually break.
+            if i + 1 < n:
+                nm = re.match(r'^(\s*)([-*]|\d+\.)\s+', lines[i + 1])
+                if nm and len(nm.group(1)) >= base_indent:
+                    i += 1
+                    continue
+            break
+
+        m = re.match(r'^(\s*)([-*]|\d+\.)\s+(.*)$', line)
+        if not m:
+            # Continuation line indented inside current list item (e.g. code block inside list)
+            if line.startswith(" " * (base_indent + 2)) and items:
+                if line.strip().startswith("```"):
+                    lang = line.strip()[3:].strip().lower()
+                    code_lines = []
+                    i += 1
+                    while i < n and not lines[i].strip().startswith("```"):
+                        # Strip list indentation from code lines
+                        cl = lines[i]
+                        if cl.startswith(" " * (base_indent + 2)):
+                            cl = cl[base_indent + 2:]
+                        code_lines.append(cl)
+                        i += 1
+                    i += 1
+                    raw_code = "\n".join(code_lines)
+                    highlighted = (
+                        highlight_java(raw_code)
+                        if lang == "java"
+                        else highlight_yaml(raw_code)
+                        if lang in ("yaml", "yml")
+                        else html.escape(raw_code)
+                    )
+                    badge = "Java" if lang == "java" else "YAML" if lang in ("yaml", "yml") else (lang.upper() or "Code")
+                    items[-1] += (
+                        f'<div class="code-block">'
+                        f'<div class="code-header"><span class="code-lang">{badge}</span>'
+                        f'<button type="button" class="copy-btn" onclick="copyCode(this)">복사</button></div>'
+                        f'<pre><code>{highlighted}</code></pre></div>'
+                    )
+                    continue
+                else:
+                    items[-1] += "<br/>" + render_inline(line.strip())
+                    i += 1
+                    continue
+            break
+
+        indent = len(m.group(1))
+        cur_ordered = m.group(2).endswith(".")
+        if indent < base_indent:
+            break
+        if indent > base_indent:
+            sub_html, i = parse_list(lines, i)
+            if items:
+                items[-1] += sub_html
+            continue
+        if cur_ordered != is_ordered:
+            break
+
+        items.append(render_inline(m.group(3).strip()))
+        i += 1
+
+    body = "".join(f"<li>{item}</li>" for item in items)
+    return f"<{tag}>{body}</{tag}>", i
+
+
+def build():
+    sections_html = []
+    nav_items = []
+    search_index = []
+
+    for idx, (cid, fname, badge, title, short_title) in enumerate(CHAPTERS):
+        md_path = SRC_DIR / fname
+        md_text = md_path.read_text(encoding="utf-8")
+        body_html, headings = parse_markdown(md_text, cid)
+
+        # Quick-jump pills for H2 sections (especially Deep Dive!)
+        pills = []
+        for h in headings:
+            clean_label = re.sub(r'^\d+\.\s*', '', h["text"])
+            pill_cls = "pill pill-deep" if h["deep"] else "pill"
+            pills.append(f'<a href="#{h["id"]}" class="{pill_cls}" onclick="scrollToId(\'{h["id"]}\'); return false;">{html.escape(clean_label)}</a>')
+        pills_html = f'<div class="section-pills">{"".join(pills)}</div>' if pills else ""
+
+        # Prev / Next buttons
+        prev_btn = ""
+        if idx > 0:
+            pcid, _, pbadge, ptitle, _ = CHAPTERS[idx - 1]
+            prev_btn = (
+                f'<button type="button" class="nav-btn prev" onclick="goChapter(\'{pcid}\')">'
+                f'<span class="nav-dir">← 이전 강의</span>'
+                f'<span class="nav-title">{html.escape(pbadge + " " + ptitle if pbadge != "🏠" else ptitle)}</span>'
+                f'</button>'
+            )
+        else:
+            prev_btn = '<div></div>'
+
+        next_btn = ""
+        if idx < len(CHAPTERS) - 1:
+            ncid, _, nbadge, ntitle, _ = CHAPTERS[idx + 1]
+            next_btn = (
+                f'<button type="button" class="nav-btn next" onclick="goChapter(\'{ncid}\')">'
+                f'<span class="nav-dir">다음 강의 →</span>'
+                f'<span class="nav-title">{html.escape(nbadge + " " + ntitle)}</span>'
+                f'</button>'
+            )
+        else:
+            next_btn = (
+                f'<button type="button" class="nav-btn next" onclick="goChapter(\'intro\')">'
+                f'<span class="nav-dir">🎉 완주!</span>'
+                f'<span class="nav-title">전체 로드맵으로</span>'
+                f'</button>'
+            )
+
+        sections_html.append(
+            f'<article id="sec-{cid}" class="chapter{" active" if idx == 0 else ""}" data-chapter="{cid}" data-short="{html.escape(short_title)}">'
+            f'{pills_html}'
+            f'<div class="prose">{body_html}</div>'
+            f'<div class="complete-bar">'
+            f'<button type="button" class="done-btn" data-done-btn="{cid}" onclick="toggleDone(\'{cid}\')">✓ 이 챕터 학습 완료 표시</button>'
+            f'</div>'
+            f'<div class="chapter-nav">{prev_btn}{next_btn}</div>'
+            f'</article>'
+        )
+
+        nav_items.append(
+            f'<button type="button" class="toc-item{" active" if idx == 0 else ""}" data-toc="{cid}" onclick="goChapter(\'{cid}\'); closeDrawer();">'
+            f'<span class="toc-badge">{html.escape(badge)}</span>'
+            f'<span class="toc-text">{html.escape(title)}</span>'
+            f'<span class="toc-check" data-check="{cid}"></span>'
+            f'</button>'
+        )
+
+        # Plain text for fast client-side search
+        plain = re.sub(r'```[\s\S]*?```', ' ', md_text)
+        plain = re.sub(r'[#*`>|_\[\]()]', ' ', plain)
+        plain = re.sub(r'\s+', ' ', plain).strip()
+        search_index.append({
+            "id": cid,
+            "badge": badge,
+            "title": title,
+            "text": plain[:4000],
+        })
+
+    search_json = json.dumps(search_index, ensure_ascii=False)
+
+    final_html = f"""<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#059669" />
+  <title>🌱 스프링 핵심 원리 - 입문부터 심화까지</title>
+  <style>
+    :root {{
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --border: #e2e8f0;
+      --accent: #059669;
+      --accent-soft: #ecfdf5;
+      --accent-border: #a7f3d0;
+      --deep: #ea580c;
+      --deep-soft: #fff7ed;
+      --deep-border: #fed7aa;
+      --warn-bg: #fef2f2;
+      --warn-border: #fecaca;
+      --code-bg: #1e293b;
+      --code-header: #0f172a;
+      --code-text: #e2e8f0;
+      --inline-code-bg: #f1f5f9;
+      --inline-code-text: #be185d;
+      --shadow: 0 4px 20px rgba(15, 23, 42, 0.06);
+      --font-size: 16px;
+      --header-h: 56px;
+      --sidebar-w: 290px;
+    }}
+
+    [data-theme="dark"] {{
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-2: #1e293b;
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --border: #263248;
+      --accent: #34d399;
+      --accent-soft: rgba(16, 185, 129, 0.12);
+      --accent-border: rgba(52, 211, 153, 0.35);
+      --deep: #fb923c;
+      --deep-soft: rgba(251, 146, 60, 0.12);
+      --deep-border: rgba(251, 146, 60, 0.35);
+      --warn-bg: rgba(239, 68, 68, 0.12);
+      --warn-border: rgba(248, 113, 113, 0.35);
+      --code-bg: #0f172a;
+      --code-header: #020617;
+      --code-text: #e2e8f0;
+      --inline-code-bg: #1e293b;
+      --inline-code-text: #f472b6;
+      --shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+    }}
+
+    * {{ box-sizing: border-box; -webkit-tap-highlight-color: transparent; }}
+    html {{ scroll-behavior: smooth; }}
+    body {{
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Malgun Gothic", sans-serif;
+      font-size: var(--font-size);
+      line-height: 1.75;
+      word-break: keep-all;
+      overflow-x: hidden;
+    }}
+
+    /* Top Header */
+    .topbar {{
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      height: var(--header-h);
+      background: color-mix(in srgb, var(--surface) 92%, transparent);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      z-index: 100;
+    }}
+    .topbar-left {{
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }}
+    .topbar-title {{
+      font-size: 15px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }}
+    .topbar-actions {{
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }}
+    .icon-btn {{
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      min-width: 38px;
+      height: 36px;
+      padding: 0 9px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.15s, border-color 0.15s;
+    }}
+    .icon-btn:active {{ transform: scale(0.95); }}
+    .icon-btn:hover {{ background: var(--surface-2); }}
+
+    .progress-bar {{
+      position: fixed;
+      top: var(--header-h);
+      left: 0;
+      height: 3px;
+      width: 0%;
+      background: linear-gradient(90deg, #10b981, #06b6d4);
+      z-index: 101;
+      transition: width 0.08s linear;
+    }}
+
+    /* Sidebar / Mobile Drawer */
+    .drawer-backdrop {{
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.5);
+      z-index: 190;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s;
+    }}
+    .drawer-backdrop.open {{ opacity: 1; pointer-events: auto; }}
+
+    .sidebar {{
+      position: fixed;
+      top: 0; left: 0; bottom: 0;
+      width: min(86vw, var(--sidebar-w));
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      z-index: 200;
+      display: flex;
+      flex-direction: column;
+      transform: translateX(-100%);
+      transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+      padding-bottom: env(safe-area-inset-bottom);
+    }}
+    .sidebar.open {{ transform: translateX(0); }}
+
+    .sidebar-header {{
+      padding: 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }}
+    .brand {{
+      font-weight: 800;
+      font-size: 16px;
+      color: var(--accent);
+    }}
+    .progress-summary {{
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }}
+
+    .search-box {{
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+    }}
+    .search-input {{
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 14px;
+      outline: none;
+    }}
+    .search-input:focus {{ border-color: var(--accent); }}
+    .search-results {{
+      margin-top: 8px;
+      max-height: 220px;
+      overflow-y: auto;
+      display: none;
+    }}
+    .search-results.has-results {{ display: block; }}
+    .search-hit {{
+      display: block;
+      width: 100%;
+      text-align: left;
+      padding: 8px 10px;
+      margin-bottom: 4px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--text);
+      font-size: 13px;
+      cursor: pointer;
+    }}
+    .search-hit small {{ display: block; color: var(--text-muted); margin-top: 2px; }}
+
+    .toc-list {{
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px;
+      -webkit-overflow-scrolling: touch;
+    }}
+    .toc-item {{
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 11px 10px;
+      margin-bottom: 4px;
+      border: 1px solid transparent;
+      border-radius: 12px;
+      background: transparent;
+      color: var(--text);
+      text-align: left;
+      font-size: 14px;
+      cursor: pointer;
+      transition: background 0.15s;
+    }}
+    .toc-item:hover {{ background: var(--surface-2); }}
+    .toc-item.active {{
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      font-weight: 700;
+      color: var(--accent);
+    }}
+    .toc-badge {{
+      flex-shrink: 0;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 7px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      color: var(--text-muted);
+      min-width: 36px;
+      text-align: center;
+    }}
+    .toc-item.active .toc-badge {{
+      background: var(--accent);
+      color: #fff;
+    }}
+    .toc-text {{
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }}
+    .toc-check {{ font-size: 13px; color: var(--accent); }}
+
+    /* Main Content */
+    .main {{
+      padding: calc(var(--header-h) + 16px) 14px calc(48px + env(safe-area-inset-bottom));
+      max-width: 820px;
+      margin: 0 auto;
+    }}
+
+    .chapter {{ display: none; }}
+    .chapter.active {{ display: block; animation: fadeIn 0.2s ease; }}
+    @keyframes fadeIn {{
+      from {{ opacity: 0; transform: translateY(4px); }}
+      to {{ opacity: 1; transform: translateY(0); }}
+    }}
+
+    /* Quick Jump Pills */
+    .section-pills {{
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding: 4px 2px 12px;
+      margin-bottom: 8px;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+    }}
+    .section-pills::-webkit-scrollbar {{ display: none; }}
+    .pill {{
+      flex-shrink: 0;
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      text-decoration: none;
+      white-space: nowrap;
+    }}
+    .pill-deep {{
+      background: var(--deep-soft);
+      border-color: var(--deep-border);
+      color: var(--deep);
+    }}
+
+    /* Prose card */
+    .prose {{
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 22px 18px;
+      box-shadow: var(--shadow);
+    }}
+
+    .prose h1 {{
+      font-size: 1.55em;
+      line-height: 1.3;
+      margin: 0 0 16px;
+      letter-spacing: -0.02em;
+    }}
+    .prose h2 {{
+      font-size: 1.25em;
+      line-height: 1.35;
+      margin: 32px 0 14px;
+      padding-bottom: 8px;
+      border-bottom: 2px solid var(--border);
+      scroll-margin-top: calc(var(--header-h) + 16px);
+    }}
+    .prose h2.deep-dive-heading {{
+      background: var(--deep-soft);
+      border: 1px solid var(--deep-border);
+      border-left: 5px solid var(--deep);
+      color: var(--deep);
+      padding: 12px 14px;
+      border-radius: 12px;
+      margin-top: 38px;
+    }}
+    .prose h3 {{
+      font-size: 1.07em;
+      margin: 22px 0 10px;
+      color: var(--text);
+    }}
+    .prose h4 {{
+      font-size: 0.98em;
+      margin: 16px 0 8px;
+      color: var(--text-muted);
+    }}
+    .prose p {{ margin: 0 0 14px; }}
+    .prose ul, .prose ol {{
+      margin: 0 0 16px;
+      padding-left: 22px;
+    }}
+    .prose li {{ margin-bottom: 6px; }}
+    .prose li > ul, .prose li > ol {{ margin-top: 6px; margin-bottom: 6px; }}
+    .prose hr {{
+      border: 0;
+      border-top: 1px solid var(--border);
+      margin: 26px 0;
+    }}
+    .prose a {{
+      color: var(--accent);
+      font-weight: 600;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }}
+    .prose code {{
+      font-family: "SF Mono", Menlo, Monaco, Consolas, monospace;
+      font-size: 0.86em;
+      background: var(--inline-code-bg);
+      color: var(--inline-code-text);
+      padding: 2px 6px;
+      border-radius: 6px;
+      word-break: break-word;
+    }}
+
+    /* Callouts */
+    .callout {{
+      margin: 16px 0;
+      padding: 14px 16px;
+      border-radius: 12px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      border-left: 4px solid var(--accent);
+      font-size: 0.95em;
+    }}
+    .callout-warn {{
+      background: var(--warn-bg);
+      border-color: var(--warn-border);
+      border-left-color: #ef4444;
+    }}
+    .callout-tip {{
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      border-left-color: var(--accent);
+    }}
+
+    /* Code Blocks */
+    .code-block {{
+      margin: 16px 0;
+      border-radius: 12px;
+      overflow: hidden;
+      background: var(--code-bg);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+    }}
+    .code-header {{
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 12px;
+      background: var(--code-header);
+      color: #94a3b8;
+      font-size: 12px;
+      font-weight: 600;
+    }}
+    .copy-btn {{
+      appearance: none;
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      background: transparent;
+      color: #cbd5e1;
+      font-size: 11.5px;
+      padding: 3px 9px;
+      border-radius: 6px;
+      cursor: pointer;
+    }}
+    .copy-btn.copied {{ border-color: #34d399; color: #34d399; }}
+    .code-block pre {{
+      margin: 0;
+      padding: 14px;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      line-height: 1.55;
+      font-size: 13.5px;
+    }}
+    .code-block pre code {{
+      background: transparent;
+      color: var(--code-text);
+      padding: 0;
+      font-size: inherit;
+      word-break: normal;
+      white-space: pre;
+    }}
+    .tok-keyword {{ color: #c084fc; font-weight: 600; }}
+    .tok-annotation {{ color: #fbbf24; }}
+    .tok-string {{ color: #86efac; }}
+    .tok-comment {{ color: #64748b; font-style: italic; }}
+    .tok-number {{ color: #38bdf8; }}
+
+    /* Tables */
+    .table-wrap {{
+      margin: 16px 0;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }}
+    table {{
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9em;
+      min-width: 480px;
+    }}
+    th, td {{
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: top;
+    }}
+    th {{
+      background: var(--surface-2);
+      font-weight: 700;
+      white-space: nowrap;
+    }}
+    tr:last-child td {{ border-bottom: 0; }}
+
+    /* Mermaid Cards */
+    .mermaid-card {{
+      margin: 18px 0;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      background: var(--surface-2);
+      overflow: hidden;
+    }}
+    .mermaid-label {{
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-muted);
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+    }}
+    .mermaid-scroll {{
+      padding: 14px;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      text-align: center;
+    }}
+    .mermaid {{
+      display: inline-block;
+      min-width: 280px;
+      font-size: 13px;
+      white-space: pre-wrap;
+      color: var(--text-muted);
+    }}
+    .mermaid svg {{ max-width: none !important; height: auto; }}
+
+    /* Quiz details */
+    details.quiz-answer {{
+      margin: 14px 0;
+      border: 1px solid var(--accent-border);
+      background: var(--accent-soft);
+      border-radius: 12px;
+      padding: 12px 14px;
+    }}
+    details.quiz-answer summary {{
+      cursor: pointer;
+      font-weight: 700;
+      color: var(--accent);
+      list-style: none;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }}
+    details.quiz-answer summary::before {{ content: "▶"; font-size: 11px; transition: transform 0.2s; }}
+    details.quiz-answer[open] summary::before {{ transform: rotate(90deg); }}
+    details.quiz-answer summary::-webkit-details-marker {{ display: none; }}
+    details.quiz-answer[open] summary {{ margin-bottom: 10px; }}
+
+    /* Done & Bottom Nav */
+    .complete-bar {{
+      margin: 18px 0 12px;
+      text-align: center;
+    }}
+    .done-btn {{
+      appearance: none;
+      width: 100%;
+      padding: 13px 18px;
+      border-radius: 14px;
+      border: 1.5px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s;
+    }}
+    .done-btn.completed {{
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }}
+
+    .chapter-nav {{
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 12px;
+    }}
+    .nav-btn {{
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      border-radius: 14px;
+      padding: 13px 14px;
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      box-shadow: var(--shadow);
+    }}
+    .nav-btn.next {{ text-align: right; }}
+    .nav-btn:active {{ transform: scale(0.98); }}
+    .nav-dir {{ font-size: 12px; color: var(--accent); font-weight: 700; }}
+    .nav-title {{
+      font-size: 13.5px;
+      font-weight: 700;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }}
+
+    /* Floating scroll top */
+    .fab-top {{
+      position: fixed;
+      right: 16px;
+      bottom: calc(18px + env(safe-area-inset-bottom));
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.15);
+      font-size: 18px;
+      cursor: pointer;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s;
+      z-index: 90;
+    }}
+    .fab-top.show {{ opacity: 1; pointer-events: auto; }}
+
+    /* Desktop responsive layout */
+    @media (min-width: 1040px) {{
+      .drawer-backdrop {{ display: none; }}
+      .sidebar {{ transform: translateX(0); }}
+      .menu-toggle {{ display: none; }}
+      .topbar {{ left: var(--sidebar-w); }}
+      .progress-bar {{ left: var(--sidebar-w); }}
+      .main {{
+        margin-left: var(--sidebar-w);
+        max-width: none;
+        padding: calc(var(--header-h) + 28px) 40px 64px;
+      }}
+      .chapter {{ max-width: 820px; margin: 0 auto; }}
+      .prose {{ padding: 34px 36px; }}
+      .close-drawer-btn {{ display: none; }}
+    }}
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="icon-btn menu-toggle" onclick="openDrawer()" aria-label="목차 열기">☰ 목차</button>
+      <div class="topbar-title" id="topbarTitle">🌱 스프링 핵심 원리</div>
+    </div>
+    <div class="topbar-actions">
+      <button type="button" class="icon-btn" onclick="changeFont(-1)" aria-label="글자 작게">가-</button>
+      <button type="button" class="icon-btn" onclick="changeFont(1)" aria-label="글자 크게">가+</button>
+      <button type="button" class="icon-btn" id="themeBtn" onclick="toggleTheme()" aria-label="테마 전환">🌙</button>
+    </div>
+  </header>
+  <div class="progress-bar" id="progressBar"></div>
+
+  <div class="drawer-backdrop" id="backdrop" onclick="closeDrawer()"></div>
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-header">
+      <div>
+        <div class="brand">🌱 스프링 핵심 원리</div>
+        <div class="progress-summary" id="progressSummary">학습 완료: 0 / 11</div>
+      </div>
+      <button type="button" class="icon-btn close-drawer-btn" onclick="closeDrawer()" aria-label="닫기">✕</button>
+    </div>
+    <div class="search-box">
+      <input type="search" class="search-input" id="searchInput" placeholder="키워드 검색 (예: CGLIB, 순환 참조)" oninput="runSearch(this.value)" />
+      <div class="search-results" id="searchResults"></div>
+    </div>
+    <nav class="toc-list">
+      {"".join(nav_items)}
+    </nav>
+  </aside>
+
+  <main class="main">
+    {"".join(sections_html)}
+  </main>
+
+  <button type="button" class="fab-top" id="fabTop" onclick="window.scrollTo({{top:0, behavior:'smooth'}})" aria-label="맨 위로">↑</button>
+
+  <script>
+    const SEARCH_INDEX = {search_json};
+    const STORAGE_KEY = 'spring_core_lecture_v1';
+
+    let state = {{
+      chapter: 'intro',
+      theme: window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
+      fontSize: 16,
+      done: {{}}
+    }};
+
+    try {{
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{{}}');
+      state = {{ ...state, ...saved, done: {{ ...(saved.done || {{}}) }} }};
+    }} catch (e) {{}}
+
+    function saveState() {{
+      try {{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }} catch (e) {{}}
+    }}
+
+    function applyTheme() {{
+      document.documentElement.setAttribute('data-theme', state.theme);
+      document.getElementById('themeBtn').textContent = state.theme === 'dark' ? '☀️' : '🌙';
+    }}
+
+    function toggleTheme() {{
+      state.theme = state.theme === 'dark' ? 'light' : 'dark';
+      applyTheme();
+      saveState();
+      renderMermaid();
+    }}
+
+    function applyFont() {{
+      document.documentElement.style.setProperty('--font-size', state.fontSize + 'px');
+    }}
+
+    function changeFont(delta) {{
+      state.fontSize = Math.max(13, Math.min(22, state.fontSize + delta));
+      applyFont();
+      saveState();
+    }}
+
+    function openDrawer() {{
+      document.getElementById('sidebar').classList.add('open');
+      document.getElementById('backdrop').classList.add('open');
+    }}
+    function closeDrawer() {{
+      document.getElementById('sidebar').classList.remove('open');
+      document.getElementById('backdrop').classList.remove('open');
+    }}
+
+    function goChapter(cid, pushHash = true) {{
+      const target = document.getElementById('sec-' + cid);
+      if (!target) return;
+      document.querySelectorAll('.chapter').forEach(el => el.classList.remove('active'));
+      document.querySelectorAll('.toc-item').forEach(el => el.classList.remove('active'));
+
+      target.classList.add('active');
+      const tocBtn = document.querySelector('[data-toc="' + cid + '"]');
+      if (tocBtn) tocBtn.classList.add('active');
+
+      document.getElementById('topbarTitle').textContent = target.dataset.short || '스프링 핵심 원리';
+      state.chapter = cid;
+      saveState();
+      if (pushHash) history.replaceState(null, '', '#' + cid);
+      window.scrollTo({{ top: 0, behavior: 'instant' }});
+      updateScrollUI();
+      renderMermaidIn(target);
+    }}
+
+    function scrollToId(id) {{
+      const el = document.getElementById(id);
+      if (el) el.scrollIntoView({{ behavior: 'smooth', block: 'start' }});
+    }}
+
+    function toggleDone(cid) {{
+      state.done[cid] = !state.done[cid];
+      saveState();
+      renderDoneUI();
+    }}
+
+    function renderDoneUI() {{
+      let count = 0;
+      const total = SEARCH_INDEX.length;
+      SEARCH_INDEX.forEach(ch => {{
+        const isDone = !!state.done[ch.id];
+        if (isDone) count++;
+        const checkEl = document.querySelector('[data-check="' + ch.id + '"]');
+        if (checkEl) checkEl.textContent = isDone ? '✓' : '';
+        const btn = document.querySelector('[data-done-btn="' + ch.id + '"]');
+        if (btn) {{
+          btn.classList.toggle('completed', isDone);
+          btn.textContent = isDone ? '✓ 학습 완료됨 (다시 누르면 해제)' : '✓ 이 챕터 학습 완료 표시';
+        }}
+      }});
+      document.getElementById('progressSummary').textContent = '학습 완료: ' + count + ' / ' + total;
+    }}
+
+    function copyCode(btn) {{
+      const code = btn.closest('.code-block').querySelector('pre code').innerText;
+      if (navigator.clipboard && navigator.clipboard.writeText) {{
+        navigator.clipboard.writeText(code).then(() => showCopied(btn));
+      }} else {{
+        const ta = document.createElement('textarea');
+        ta.value = code;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showCopied(btn);
+      }}
+    }}
+
+    function showCopied(btn) {{
+      btn.textContent = '복사됨!';
+      btn.classList.add('copied');
+      setTimeout(() => {{
+        btn.textContent = '복사';
+        btn.classList.remove('copied');
+      }}, 1400);
+    }}
+
+    function runSearch(q) {{
+      const box = document.getElementById('searchResults');
+      const query = q.trim().toLowerCase();
+      if (!query) {{
+        box.innerHTML = '';
+        box.classList.remove('has-results');
+        return;
+      }}
+      const hits = SEARCH_INDEX.filter(ch =>
+        ch.title.toLowerCase().includes(query) || ch.text.toLowerCase().includes(query)
+      );
+      if (!hits.length) {{
+        box.innerHTML = '<div style="font-size:12px;color:var(--text-muted);padding:6px;">검색 결과가 없습니다.</div>';
+        box.classList.add('has-results');
+        return;
+      }}
+      box.innerHTML = hits.map(ch => {{
+        const idx = ch.text.toLowerCase().indexOf(query);
+        const snippet = idx >= 0 ? '...' + ch.text.slice(Math.max(0, idx - 20), idx + 55) + '...' : ch.title;
+        return '<button type="button" class="search-hit" onclick="goChapter(\\'' + ch.id + '\\'); closeDrawer();">'
+          + '<strong>' + ch.badge + ' ' + ch.title + '</strong>'
+          + '<small>' + snippet.replace(/</g, '&lt;') + '</small></button>';
+      }}).join('');
+      box.classList.add('has-results');
+    }}
+
+    function updateScrollUI() {{
+      const scrollTop = window.scrollY || document.documentElement.scrollTop;
+      const docHeight = document.documentElement.scrollHeight - window.innerHeight;
+      const pct = docHeight > 0 ? Math.min(100, Math.max(0, (scrollTop / docHeight) * 100)) : 0;
+      document.getElementById('progressBar').style.width = pct + '%';
+      document.getElementById('fabTop').classList.toggle('show', scrollTop > 320);
+    }}
+
+    // Delegate internal chapter links inside prose
+    document.addEventListener('click', (e) => {{
+      const a = e.target.closest('a.chapter-link');
+      if (a && a.dataset.chapter) {{
+        e.preventDefault();
+        goChapter(a.dataset.chapter);
+      }}
+    }});
+
+    window.addEventListener('scroll', updateScrollUI, {{ passive: true }});
+
+    // Mermaid rendering (graceful if offline)
+    function initMermaid() {{
+      if (typeof mermaid === 'undefined') return;
+      mermaid.initialize({{
+        startOnLoad: false,
+        theme: state.theme === 'dark' ? 'dark' : 'default',
+        securityLevel: 'loose',
+        flowchart: {{ useMaxWidth: false, htmlLabels: true }},
+        sequence: {{ useMaxWidth: false }}
+      }});
+    }}
+
+    async function renderMermaidIn(container) {{
+      if (typeof mermaid === 'undefined') return;
+      initMermaid();
+      const nodes = container.querySelectorAll('.mermaid');
+      for (const node of nodes) {{
+        const src = node.getAttribute('data-source');
+        if (!src) continue;
+        node.removeAttribute('data-processed');
+        node.textContent = src;
+      }}
+      try {{
+        await mermaid.run({{ nodes }});
+      }} catch (e) {{}}
+    }}
+
+    function renderMermaid() {{
+      const active = document.querySelector('.chapter.active');
+      if (active) renderMermaidIn(active);
+    }}
+
+    // Boot
+    applyTheme();
+    applyFont();
+    renderDoneUI();
+    const hashId = location.hash.replace('#', '');
+    if (hashId && document.getElementById('sec-' + hashId)) {{
+      goChapter(hashId, false);
+    }} else {{
+      goChapter(state.chapter, false);
+    }}
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js" defer onload="renderMermaid()"></script>
+</body>
+</html>
+"""
+
+    OUT_FILE.write_text(final_html, encoding="utf-8")
+    print(f"Built {OUT_FILE} ({OUT_FILE.stat().st_size:,} bytes)")
+
+
+if __name__ == "__main__":
+    build()

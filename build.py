@@ -680,22 +680,23 @@ def build():
       justify-content: space-between;
     }}
     .sidebar-footer {{
-      padding: 10px 12px;
+      padding: 10px 10px;
       border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
     }}
-    .cross-link {{
-      display: block;
-      text-align: center;
-      padding: 9px 12px;
-      border-radius: 10px;
-      background: rgba(37, 99, 235, 0.12);
-      border: 1px solid rgba(37, 99, 235, 0.35);
-      color: #2563eb;
-      font-weight: 700;
-      font-size: 13px;
-      text-decoration: none;
+    .course-nav-btn {{
+      display: flex; flex-direction: column; gap: 1px; padding: 8px 9px; border-radius: 10px;
+      background: rgba(37, 99, 235, 0.10); border: 1px solid rgba(37, 99, 235, 0.32); color: #2563eb;
+      text-decoration: none; font-size: 12px; font-weight: 700; cursor: pointer; text-align: left;
     }}
-    [data-theme="dark"] .cross-link {{ color: #60a5fa; }}
+    [data-theme="dark"] .course-nav-btn {{ color: #60a5fa; }}
+    .course-nav-btn.next {{
+      text-align: right; background: var(--surface-2); border-color: var(--border); color: var(--text-muted); opacity: 0.85;
+    }}
+    .course-nav-btn .cn-dir {{ font-size: 10px; font-weight: 600; opacity: 0.8; }}
+    .course-nav-btn .cn-name {{ white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
     .brand {{
       font-weight: 800;
       font-size: 16px;
@@ -1224,7 +1225,14 @@ def build():
       {"".join(nav_items)}
     </nav>
     <div class="sidebar-footer">
-      <a class="cross-link" href="https://juim21.github.io/java-oop-lecture/" target="_blank" rel="noopener">☕ 실전 자바 OOP 강의로 이동 →</a>
+      <a class="course-nav-btn prev" href="https://juim21.github.io/java-oop-lecture/">
+        <span class="cn-dir">← 이전 코스</span>
+        <span class="cn-name">☕ Java 기본</span>
+      </a>
+      <a class="course-nav-btn next" href="#soon" onclick="showSoon('Spring 중급편'); return false;">
+        <span class="cn-dir">다음 코스 →</span>
+        <span class="cn-name">Spring 중급</span>
+      </a>
     </div>
   </aside>
 

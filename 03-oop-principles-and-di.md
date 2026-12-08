@@ -234,19 +234,32 @@ public class OrderServiceImpl implements OrderService {
    - **생성자 DI**는 스프링 코드가 단 한 줄도 들어가지 않는 **순수 POJO**를 유지하므로, 스프링 없이도 가짜 객체를 바로 넣어 0.01초 만에 단위 테스트할 수 있습니다!
 
 ### 5-2. `new AnnotationConfigApplicationContext(AppConfig.class)` 내부 부트스트랩 흐름
-이 한 줄을 실행할 때 스프링 내부에서는 `AbstractApplicationContext.refresh()` 템플릿 메서드가 실행되며 아래 단계를 거칩니다.
-1. `prepareRefresh()`: 컨텍스트 시작 시간, 환경(Environment) 검증.
-2. `obtainFreshBeanFactory()`: 내부 빈 팩토리(`DefaultListableBeanFactory`) 준비 및 `AppConfig` 클래스 등록.
-3. `invokeBeanFactoryPostProcessors()`: `ConfigurationClassPostProcessor`가 동작해 `@Configuration`, `@Bean`, `@ComponentScan`을 파싱하여 **`BeanDefinition`(설계도)**을 등록.
-4. `registerBeanPostProcessors()`: `@Autowired`, AOP 등을 처리할 `BeanPostProcessor` 등록.
-5. `finishBeanFactoryInitialization()`: 지연 로딩(`@Lazy`)이 아닌 모든 싱글톤 빈을 인스턴스화하고 의존관계를 주입(`preInstantiateSingletons()`).
-6. `finishRefresh()`: `ContextRefreshedEvent` 발행.
+**부트스트랩(Bootstrap)**이란 컴퓨터가 부팅되듯 **스프링 컨테이너가 처음 켜지면서 영업 준비를 마치는 과정**을 말합니다.
+이 한 줄을 실행하면 내부에서 `AbstractApplicationContext.refresh()`가 실행되며, 마치 **🏪 카페 오픈 준비 6단계**처럼 진행됩니다.
+
+| 순서 | 스프링 내부 메서드 | 🏪 카페 오픈 비유 | 실제로 하는 일 |
+| :---: | :--- | :--- | :--- |
+| **1** | `prepareRefresh()` | 출근 & 전기·수도 점검 | 시작 시간 기록, 실행 환경(`Environment`: local/prod 등) 이상 없는지 검증 |
+| **2** | `obtainFreshBeanFactory()` | 텅 빈 창고 문 열기 | 빈을 저장할 내부 창고(`DefaultListableBeanFactory`) 준비 및 `AppConfig` 등록 |
+| **3** | `invokeBeanFactoryPostProcessors()` | **설계도 목록 적기** | `ConfigurationClassPostProcessor`가 `@Configuration`, `@Bean`, `@ComponentScan`을 읽어 **설계도(`BeanDefinition`) 목록**만 먼저 등록 *(아직 실제 객체 생성 X!)* |
+| **4** | `registerBeanPostProcessors()` | **조립·포장 직원 먼저 배치** | 빈이 만들어질 때 `@Autowired`, AOP 등을 처리할 특수 직원(`BeanPostProcessor`)을 미리 배치 |
+| **5** | `finishBeanFactoryInitialization()` | **⭐ 실제 물건 생산 & 조립!** | 지연 로딩(`@Lazy`)이 아닌 모든 싱글톤 빈을 실제로 생성(`new`)하고 의존관계를 주입(`preInstantiateSingletons()`) |
+| **6** | `finishRefresh()` | 🔔 **"오픈!" 방송하기** | "컨테이너 준비 완료!" 이벤트(`ContextRefreshedEvent`) 발행 |
+
+> 💡 **핵심 3박자만 기억하세요!** (긴 메서드 이름을 외울 필요는 없습니다)
+> **① 설계도(`BeanDefinition`) 먼저 쫙 읽고 → ② 특수 직원(`BeanPostProcessor`) 배치한 뒤 → ③ 실제 싱글톤 빈을 한꺼번에 만들어 조립한다!**
 
 ### 5-3. DI의 본질: "컴파일 타임 의존성과 런타임 의존성의 분리"
-DIP와 DI를 결합하면 **소프트웨어의 모듈 경계(Plugin Architecture)**를 만들 수 있습니다.
-- 핵심 비즈니스 모듈(`core`)은 인터페이스만 알고 컴파일됩니다.
-- 실행 시점(Deployment/Runtime)에 운영 환경은 `MySqlMemberRepository`를, 테스트 환경은 `MemoryMemberRepository`를, A/B 테스트 환경은 `RateDiscountPolicy`를 끼워 넣습니다.
-- 이를 **구성 영역(Configuration)과 사용 영역(Usage)의 완전한 분리**라고 부릅니다.
+DIP와 DI를 결합하면 **🎮 게임기 본체와 게임 팩(카트리지)**처럼 부품을 자유롭게 갈아끼우는 **플러그인 아키텍처(Plugin Architecture)**를 만들 수 있습니다.
+
+- **컴파일 타임 의존성 (코드를 작성·번역할 때)**:
+  - 게임기 본체(핵심 비즈니스 모듈 `OrderServiceImpl`)는 **"카트리지 슬롯 규격(인터페이스: `MemberRepository`, `DiscountPolicy`)"**만 알고 컴파일됩니다. 특정 DB나 할인 구현체 이름이 코드에 전혀 없습니다.
+- **런타임 의존성 (프로그램을 실제로 실행할 때)**:
+  - 실행 환경에 따라 슬롯에 끼우는 **팩(구현체)**만 갈아끼웁니다!
+  - 테스트 환경 → 가벼운 `MemoryMemberRepository` / 운영 환경 → 실제 DB `MySqlMemberRepository` / 이벤트(A/B 테스트) → `RateDiscountPolicy`
+- **구성 영역(Configuration)과 사용 영역(Usage)의 완전한 분리**:
+  - **사용 영역 (`OrderServiceImpl` 등)**: 본체 역할. 팩이 바뀌어도 코드 수정 0줄!
+  - **구성 영역 (`AppConfig`)**: 상황에 맞는 팩을 골라 꽂아주는 역할. 변경이 생기면 여기만 수정!
 
 ---
 

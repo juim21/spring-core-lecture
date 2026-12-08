@@ -523,30 +523,72 @@ def build():
       overflow-x: hidden;
     }}
 
-    /* Top Header */
+    /* Top Header & 2-Level GNB */
     .topbar {{
       position: fixed;
       top: 0; left: 0; right: 0;
       height: var(--header-h);
-      background: color-mix(in srgb, var(--surface) 92%, transparent);
+      background: color-mix(in srgb, var(--surface) 94%, transparent);
       backdrop-filter: blur(12px);
       -webkit-backdrop-filter: blur(12px);
       border-bottom: 1px solid var(--border);
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 0 12px;
-      z-index: 100;
+      padding: 0 10px;
+      z-index: 250;
+      gap: 6px;
     }}
     .topbar-left {{
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 4px;
       min-width: 0;
     }}
+    .gnb-home {{
+      display: inline-flex; align-items: center; gap: 5px; padding: 6px 9px; border-radius: 10px;
+      text-decoration: none; color: var(--text); font-size: 14px; font-weight: 800; white-space: nowrap;
+    }}
+    .gnb-home:hover {{ background: var(--surface-2); }}
+    .gnb-nav {{ display: flex; align-items: center; gap: 2px; list-style: none; margin: 0; padding: 0; }}
+    .gnb-item {{ position: relative; }}
+    .gnb-trigger {{
+      appearance: none; border: 0; background: transparent; color: var(--text);
+      font-size: 13.5px; font-weight: 700; padding: 7px 9px; border-radius: 9px; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+    }}
+    .gnb-trigger:hover, .gnb-item.open > .gnb-trigger {{ background: var(--surface-2); }}
+    .gnb-trigger.current {{ color: var(--accent); background: var(--accent-soft); }}
+    .gnb-caret {{ font-size: 9px; opacity: 0.7; transition: transform 0.2s; }}
+    .gnb-item.open .gnb-caret {{ transform: rotate(180deg); }}
+    .gnb-dropdown {{
+      position: absolute; top: calc(100% + 6px); left: 0; min-width: 215px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 6px;
+      box-shadow: 0 14px 36px rgba(15, 23, 42, 0.18); opacity: 0; visibility: hidden;
+      transform: translateY(-6px); transition: opacity 0.18s ease, transform 0.18s ease, visibility 0.18s; z-index: 300;
+    }}
+    .gnb-dropdown::before {{ content: ""; position: absolute; top: -10px; left: 0; right: 0; height: 10px; }}
+    @media (hover: hover) and (pointer: fine) {{
+      .gnb-item:hover > .gnb-dropdown {{ opacity: 1; visibility: visible; transform: translateY(0); }}
+      .gnb-item:hover .gnb-caret {{ transform: rotate(180deg); }}
+    }}
+    .gnb-item.open > .gnb-dropdown {{ opacity: 1; visibility: visible; transform: translateY(0); }}
+    .gnb-sublink {{
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 11px;
+      border-radius: 10px; text-decoration: none; color: var(--text); font-size: 13.5px; font-weight: 600;
+    }}
+    .gnb-sublink:hover {{ background: var(--surface-2); }}
+    .gnb-sublink.active-course {{ background: var(--accent-soft); color: var(--accent); font-weight: 700; }}
+    .gnb-sublink.disabled {{ color: var(--text-muted); opacity: 0.7; cursor: pointer; }}
+    .gnb-subdesc {{ display: block; font-size: 11px; font-weight: 500; color: var(--text-muted); }}
+    .gnb-pill {{ font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 999px; background: var(--surface-2); color: var(--text-muted); flex-shrink: 0; }}
+    .gnb-pill.live {{ background: var(--accent-soft); color: var(--accent); }}
+    .topbar-sep {{ display: none; width: 1px; height: 18px; background: var(--border); margin: 0 6px; }}
     .topbar-title {{
-      font-size: 15px;
-      font-weight: 700;
+      display: none;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text-muted);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -562,17 +604,32 @@ def build():
       border: 1px solid var(--border);
       background: var(--surface);
       color: var(--text);
-      min-width: 38px;
-      height: 36px;
-      padding: 0 9px;
-      border-radius: 10px;
-      font-size: 14px;
+      min-width: 34px;
+      height: 34px;
+      padding: 0 7px;
+      border-radius: 9px;
+      font-size: 13px;
       font-weight: 600;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       transition: background 0.15s, border-color 0.15s;
+    }}
+    .toast {{
+      position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(20px);
+      background: #0f172a; color: #f8fafc; padding: 10px 16px; border-radius: 12px; font-size: 13px; font-weight: 600;
+      box-shadow: 0 10px 28px rgba(0,0,0,0.28); opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.2s; z-index: 500; white-space: nowrap;
+    }}
+    .toast.show {{ opacity: 1; transform: translateX(-50%) translateY(0); }}
+    @media (max-width: 540px) {{
+      .gnb-home-label {{ display: none; }}
+      .gnb-emoji {{ display: none; }}
+      .menu-label {{ display: none; }}
+    }}
+    @media (min-width: 780px) {{
+      .topbar-sep {{ display: inline-block; }}
+      .topbar-title {{ display: block; }}
     }}
     .icon-btn:active {{ transform: scale(0.95); }}
     .icon-btn:hover {{ background: var(--surface-2); }}
@@ -1083,9 +1140,9 @@ def build():
     /* Desktop responsive layout */
     @media (min-width: 1040px) {{
       .drawer-backdrop {{ display: none; }}
-      .sidebar {{ transform: translateX(0); }}
+      .sidebar {{ transform: translateX(0); top: var(--header-h); z-index: 150; }}
       .menu-toggle {{ display: none; }}
-      .topbar {{ left: var(--sidebar-w); }}
+      .topbar {{ left: 0; }}
       .progress-bar {{ left: var(--sidebar-w); }}
       .main {{
         margin-left: var(--sidebar-w);
@@ -1101,7 +1158,45 @@ def build():
 <body>
   <header class="topbar">
     <div class="topbar-left">
-      <button type="button" class="icon-btn menu-toggle" onclick="openDrawer()" aria-label="목차 열기">☰ 목차</button>
+      <button type="button" class="icon-btn menu-toggle" onclick="openDrawer()" aria-label="목차 열기">☰<span class="menu-label"> 목차</span></button>
+      <a class="gnb-home" href="https://juim21.github.io/" title="메인 포털로 이동">🏠<span class="gnb-home-label"> DevStudy</span></a>
+      <ul class="gnb-nav">
+        <li class="gnb-item" data-dropdown>
+          <button type="button" class="gnb-trigger" onclick="toggleGnbMenu(this)"><span class="gnb-emoji">☕ </span>Java <span class="gnb-caret">▼</span></button>
+          <div class="gnb-dropdown">
+            <a class="gnb-sublink" href="https://juim21.github.io/java-oop-lecture/">
+              <div>기본편<span class="gnb-subdesc">클래스 · 메모리 · OOP · 다형성</span></div>
+              <span class="gnb-pill live">이동</span>
+            </a>
+            <a class="gnb-sublink disabled" href="#soon" onclick="showSoon('Java 중급편'); return false;">
+              <div>중급편<span class="gnb-subdesc">컬렉션 · 예외 · 제네릭 · 람다</span></div>
+              <span class="gnb-pill">준비 중</span>
+            </a>
+            <a class="gnb-sublink disabled" href="#soon" onclick="showSoon('Java 고급편'); return false;">
+              <div>고급편<span class="gnb-subdesc">멀티스레드 · 동시성 · I/O</span></div>
+              <span class="gnb-pill">준비 중</span>
+            </a>
+          </div>
+        </li>
+        <li class="gnb-item" data-dropdown>
+          <button type="button" class="gnb-trigger current" onclick="toggleGnbMenu(this)"><span class="gnb-emoji">🌱 </span>Spring <span class="gnb-caret">▼</span></button>
+          <div class="gnb-dropdown">
+            <a class="gnb-sublink active-course" href="https://juim21.github.io/spring-core-lecture/">
+              <div>기본편<span class="gnb-subdesc">IoC/DI · 싱글톤 · 스캔 · 스코프</span></div>
+              <span class="gnb-pill live">현재</span>
+            </a>
+            <a class="gnb-sublink disabled" href="#soon" onclick="showSoon('Spring 중급편'); return false;">
+              <div>중급편<span class="gnb-subdesc">Spring MVC · JPA · 트랜잭션</span></div>
+              <span class="gnb-pill">준비 중</span>
+            </a>
+            <a class="gnb-sublink disabled" href="#soon" onclick="showSoon('Spring 고급편'); return false;">
+              <div>고급편<span class="gnb-subdesc">AOP · 캐시 · 성능 · 동시성</span></div>
+              <span class="gnb-pill">준비 중</span>
+            </a>
+          </div>
+        </li>
+      </ul>
+      <span class="topbar-sep"></span>
       <div class="topbar-title" id="topbarTitle">🌱 스프링 핵심 원리</div>
     </div>
     <div class="topbar-actions">
@@ -1138,25 +1233,50 @@ def build():
   </main>
 
   <button type="button" class="fab-top" id="fabTop" onclick="window.scrollTo({{top:0, behavior:'smooth'}})" aria-label="맨 위로">↑</button>
+  <div class="toast" id="toast"></div>
 
   <script>
     const SEARCH_INDEX = {search_json};
     const STORAGE_KEY = 'spring_core_lecture_v1';
+    const SHARED_THEME_KEY = 'devstudy_theme';
 
     let state = {{
       chapter: 'intro',
-      theme: window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
+      theme: localStorage.getItem(SHARED_THEME_KEY) || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
       fontSize: 16,
       done: {{}}
     }};
 
     try {{
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{{}}');
-      state = {{ ...state, ...saved, done: {{ ...(saved.done || {{}}) }} }};
+      const sharedTheme = localStorage.getItem(SHARED_THEME_KEY);
+      state = {{ ...state, ...saved, theme: sharedTheme || saved.theme || state.theme, done: {{ ...(saved.done || {{}}) }} }};
     }} catch (e) {{}}
 
     function saveState() {{
-      try {{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }} catch (e) {{}}
+      try {{
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        localStorage.setItem(SHARED_THEME_KEY, state.theme);
+      }} catch (e) {{}}
+    }}
+    function toggleGnbMenu(btn) {{
+      const item = btn.closest('[data-dropdown]');
+      const wasOpen = item.classList.contains('open');
+      document.querySelectorAll('[data-dropdown].open').forEach(el => el.classList.remove('open'));
+      if (!wasOpen) item.classList.add('open');
+    }}
+    document.addEventListener('click', (e) => {{
+      if (!e.target.closest('[data-dropdown]')) {{
+        document.querySelectorAll('[data-dropdown].open').forEach(el => el.classList.remove('open'));
+      }}
+    }});
+    let toastTimer;
+    function showSoon(name) {{
+      const t = document.getElementById('toast');
+      t.textContent = '⏳ ' + name + '은(는) 준비 중입니다!';
+      t.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
     }}
 
     function applyTheme() {{

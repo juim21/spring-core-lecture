@@ -205,15 +205,33 @@ public class CafeApp {
 
 ### 5-1. 의존관계 주입(DI) vs 서비스 로케이터(Service Locator) 패턴
 객체 생성 책임을 분리하는 또 다른 고전 패턴으로 **서비스 로케이터**가 있습니다.
+
+> ☕ **10초 비유**
+> - **생성자 DI (추천)**: 바리스타에게 원두와 우유를 **손에 직접 쥐여주고** *"라떼 만들어 주세요!"* 하는 방식
+> - **Service Locator (비추천)**: 바리스타에게 아무것도 안 주고, 바리스타가 **직접 공용 창고(`ServiceLocator`)에 가서 몰래 재료를 꺼내 쓰는** 방식
+
 ```java
-// Service Locator 패턴 (비권장 안티패턴으로 자주 꼽힘)
+// ❌ Service Locator 패턴 (비권장)
 public class OrderServiceImpl implements OrderService {
-    private final DiscountPolicy discountPolicy = ServiceLocator.getBean(DiscountPolicy.class);
+    public OrderServiceImpl() {} // 겉모습만 봐서는 뭘 필요로 하는지 전혀 안 보임!
+
+    public Order createOrder(...) {
+        // 🙈 메서드 안쪽에서 몰래 창고(ServiceLocator)에서 꺼내 씀!
+        DiscountPolicy policy = ServiceLocator.getBean(DiscountPolicy.class);
+        ...
+    }
 }
 ```
-- **DI가 압도적으로 우월한 이유**:
-  1. **은닉된 의존성 제거**: Service Locator는 클래스 생성자만 봐서는 무엇에 의존하는지 알 수 없지만, 생성자 DI는 클래스의 의존성이 시그니처에 투명하게 드러납니다.
-  2. **프레임워크 종속성 제거**: Service Locator는 도메인 코드가 `ServiceLocator`(또는 `ApplicationContext`)에 강하게 결합되어 순수 단위 테스트가 어려워집니다. DI는 POJO를 유지합니다.
+
+#### 왜 생성자 DI가 압도적으로 좋을까?
+1. **은닉된 의존성 제거 (생성자 겉면에 투명하게 드러남)**
+   - **시그니처(Signature)**란 생성자나 메서드의 겉모습(파라미터 목록)을 뜻합니다.
+   - **Service Locator**는 `new OrderServiceImpl()`처럼 겉모습만 봐서는 어떤 부품이 필요한지 숨겨져 있어(**은닉된 의존성**), 막상 실행해 보고 나서야 창고에 빈이 없다는 에러가 터집니다.
+   - 반면 **생성자 DI**는 `new OrderServiceImpl(memberRepository, discountPolicy)`처럼 **필요한 부품이 생성자 겉면에 투명하게 드러나고**, 하나라도 빼먹으면 컴파일 에러로 즉시 잡아줍니다.
+2. **프레임워크 종속성 제거 (순수 자바 POJO 유지)**
+   - **POJO (Plain Old Java Object)**란 `import org.springframework...` 같은 프레임워크 코드 없이 **순수 자바 문법만으로 만든 평범한 클래스**를 말합니다.
+   - **Service Locator**는 도메인 코드 안에 `ServiceLocator`나 `ApplicationContext`가 직접 박혀 있어, 간단한 단위 테스트 하나를 돌려도 매번 거대한 컨테이너를 먼저 띄워야 합니다.
+   - **생성자 DI**는 스프링 코드가 단 한 줄도 들어가지 않는 **순수 POJO**를 유지하므로, 스프링 없이도 가짜 객체를 바로 넣어 0.01초 만에 단위 테스트할 수 있습니다!
 
 ### 5-2. `new AnnotationConfigApplicationContext(AppConfig.class)` 내부 부트스트랩 흐름
 이 한 줄을 실행할 때 스프링 내부에서는 `AbstractApplicationContext.refresh()` 템플릿 메서드가 실행되며 아래 단계를 거칩니다.

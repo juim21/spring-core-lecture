@@ -622,6 +622,23 @@ def build():
       align-items: center;
       justify-content: space-between;
     }}
+    .sidebar-footer {{
+      padding: 10px 12px;
+      border-top: 1px solid var(--border);
+    }}
+    .cross-link {{
+      display: block;
+      text-align: center;
+      padding: 9px 12px;
+      border-radius: 10px;
+      background: rgba(37, 99, 235, 0.12);
+      border: 1px solid rgba(37, 99, 235, 0.35);
+      color: #2563eb;
+      font-weight: 700;
+      font-size: 13px;
+      text-decoration: none;
+    }}
+    [data-theme="dark"] .cross-link {{ color: #60a5fa; }}
     .brand {{
       font-weight: 800;
       font-size: 16px;
@@ -1111,6 +1128,9 @@ def build():
     <nav class="toc-list">
       {"".join(nav_items)}
     </nav>
+    <div class="sidebar-footer">
+      <a class="cross-link" href="https://juim21.github.io/java-oop-lecture/" target="_blank" rel="noopener">☕ 실전 자바 OOP 강의로 이동 →</a>
+    </div>
   </aside>
 
   <main class="main">

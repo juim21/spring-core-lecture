@@ -168,28 +168,34 @@ sequenceDiagram
 
 ## 🔥 5. 심화 (Deep Dive): 프록시 모드 비교, `RequestContextHolder` 원리 & `@Async` 함정
 
-### 5-1. `ScopedProxyMode.TARGET_CLASS` vs `INTERFACES`
-- **`TARGET_CLASS`**: 적용 대상이 구체 클래스일 때 사용. **CGLIB**로 클래스를 상속한 프록시를 생성 (`final` 클래스/메서드 불가).
-- **`INTERFACES`**: 적용 대상이 인터페이스일 때 사용. **JDK Dynamic Proxy**로 인터페이스를 구현한 프록시를 생성.
-- 실무에서는 인터페이스 없이 구체 클래스로 빈을 만드는 경우가 많아 `TARGET_CLASS`를 주로 사용합니다.
+### 5-1. `ScopedProxyMode.TARGET_CLASS` vs `INTERFACES` (가짜 대역을 만드는 2가지 방법)
+프록시는 진짜 `RequestLogger` 대신 컨트롤러에 먼저 들어가 앉아 있는 **가짜 대역 배우**입니다. 대역을 만들 때 재료가 **클래스냐, 인터페이스냐**에 따라 옵션을 고릅니다.
+- **`TARGET_CLASS` (CGLIB 방식)**: `RequestLogger`처럼 **인터페이스 없이 그냥 클래스만 있을 때** 사용. 그 클래스를 상속(`extends`)한 가짜 자식 클래스를 대역으로 생성합니다. *(상속을 쓰므로 `final` 클래스/메서드는 불가)*
+- **`INTERFACES` (JDK Dynamic Proxy 방식)**: `interface Logger`가 따로 있을 때 사용. 인터페이스를 구현(`implements`)한 대역을 생성합니다.
+- **결론**: 실무에서는 인터페이스 없는 일반 클래스로 빈을 만드는 경우가 많아 대부분 **`TARGET_CLASS`**를 사용합니다.
 
-### 5-2. 스프링은 수많은 동시 요청 중에서 "내 요청의 `request` 빈"을 어떻게 찾아낼까?
-비밀은 **`RequestContextHolder` 내부의 `ThreadLocal`**입니다!
-1. HTTP 요청이 `DispatcherServlet`에 도착하면, `FrameworkServlet`이 현재 스레드의 `ThreadLocal`(`RequestContextHolder`)에 `ServletRequestAttributes`(현재 `HttpServletRequest` 포함)를 바인딩합니다.
-2. `RequestScope.get()`이 호출되면 `RequestContextHolder.currentRequestAttributes()`에서 현재 스레드의 `HttpServletRequest` 속성에 저장된 빈을 꺼내 반환합니다.
-3. HTTP 응답이 끝나면 `finally` 블록에서 등록된 `request` 빈들의 `@PreDestroy`를 호출하고 `ThreadLocal`을 깔끔하게 `reset()`(정리)합니다!
+### 5-2. 스프링은 손님 100명 중 "내 요청의 `request` 빈"을 어떻게 안 헷갈리고 찾을까?
+비밀은 5강에서 배운 **`ThreadLocal` (직원 개인 주머니)**입니다! 카페에 손님 A, B, C가 동시에 들어오면 서버는 각 손님마다 전담 직원(스레드 1, 2, 3)을 1명씩 붙입니다.
 
-### 5-3. 🚨 실무 대형 함정: `@Async` 비동기 스레드에서 `request` 스코프 빈 접근 시 장애!
-`RequestScope`는 **`ThreadLocal` 기반**입니다!
-만약 `OrderController`에서 `@Async` 메서드를 호출해 **별도의 비동기 스레드 풀**로 작업을 넘겼는데, 그 비동기 메서드 안에서 `RequestLogger`(`request` 스코프 프록시)를 호출하면?
-- **결과**: 비동기 스레드의 `ThreadLocal`에는 `HttpServletRequest`가 바인딩되어 있지 않으므로 **`ScopeNotActiveException: No thread-bound request found`** 에러가 터집니다!
-- **해결책**:
-  1. **(가장 권장)** 비동기 메서드를 호출하기 **전에** 필요한 값(`uuid`, `requestURL`, `userId` 등)을 추출해 일반 파라미터(DTO)로 넘기세요! (비동기 작업은 HTTP 요청 생명주기보다 더 오래 살 수 있으므로, 요청 객체 자체를 넘기면 안 됩니다.)
-  2. 정말 컨텍스트 전파가 필요하다면 `TaskDecorator`를 구현해 부모 스레드의 컨텍스트(MDC 로그 컨텍스트 등)를 자식 스레드로 복사하고, 완료 시 `finally`에서 제거합니다.
+1. **손님 입장 (HTTP 요청 도착)**: 스프링 출입구(`DispatcherServlet`)가 담당 직원의 **개인 주머니(`ThreadLocal`, 내부 이름은 `RequestContextHolder`)**에 **"이 손님의 주문서(`HttpServletRequest`)와 전용 `RequestLogger`"**를 쏙 넣어둡니다.
+2. **주문 처리 중 (`logger.log()` 호출)**: 컨트롤러에 꽂혀 있던 가짜 대역(프록시)이 **"지금 일하는 직원 주머니(`RequestContextHolder`)에서 이 손님 전용 진짜 `RequestLogger` 꺼내와!"** 하고 찾아 실행합니다. *(각자 자기 주머니만 보니 손님 A와 B가 절대 안 섞임!)*
+3. **손님 퇴장 (HTTP 응답 완료)**: 응답이 끝나면 스프링이 `finally` 블록에서 `@PreDestroy`를 호출하고 **직원 주머니를 깔끔하게 비워줍니다(`reset`)**!
+
+> 💡 **한 줄 요약**: 복잡한 내부 클래스 이름(`DispatcherServlet`, `ServletRequestAttributes`)을 외울 필요 없이, **"스프링이 요청마다 스레드 개인 주머니(`ThreadLocal`)에 `request` 빈을 보관했다가 응답 끝나면 자동으로 비워준다!"**만 기억하세요!
+
+### 5-3. 🚨 실무 대형 함정: `@Async` 비동기 스레드에서 `request` 빈 접근 시 장애!
+> **`@Async`(비동기)**란? 이메일 발송처럼 오래 걸리는 작업을 **뒤쪽 주방 알바생(별도 비동기 스레드)**에게 넘기고, 카운터 직원(원래 스레드)은 손님에게 먼저 "주문 완료!" 응답부터 보내주는 기능입니다.
+
+- **💥 왜 에러가 터질까?**:
+  - 손님의 `RequestLogger`는 **카운터 직원 주머니(`ThreadLocal`)**에만 들어 있습니다!
+  - 그런데 뒤쪽 주방 알바생(비동기 스레드)이 코드 안에서 `logger.log()`를 호출하면 **자기 주머니가 텅 비어 있으므로** 💥 **`ScopeNotActiveException: No thread-bound request found`** ("이 스레드에는 진행 중인 HTTP 요청이 없어요!") 에러가 폭발합니다!
+- **✅ 해결책**:
+  1. **(가장 권장)** 알바생한테 "내 주머니에서 직접 꺼내 써!" 하지 말고, **비동기 메서드를 호출하기 전에 필요한 값(`uuid`, `requestURL`, `userId` 등)을 미리 꺼내서 일반 파라미터(DTO)로 건네주세요!** *(비동기 작업은 HTTP 요청이 끝난 뒤에도 계속 실행될 수 있으므로 요청 객체 자체를 넘기면 안 됩니다.)*
+  2. 정말 컨텍스트 전파가 필요하다면 `TaskDecorator`를 구현해 부모 스레드의 컨텍스트(로그 MDC 등)를 자식 스레드로 복사하고, 완료 시 `finally`에서 제거합니다.
 
 ### 5-4. 스코프 사용 시 실무 주의사항
-- `request` 스코프 프록시는 마치 싱글톤처럼 보이지만 실제로는 요청마다 객체가 새로 생성되고 프록시 조회 비용이 발생합니다.
-- 따라서 꼭 필요한 로깅·인증 컨텍스트 등에 **최소화해서 사용**하고, 남발하면 테스트와 유지보수가 어려워집니다. (실무 요청 단위 로깅은 보통 Servlet Filter + **SLF4J `MDC(Mapped Diagnostic Context)`**를 가장 많이 사용합니다!)
+- `request` 스코프 프록시는 겉으로 보면 평범한 싱글톤처럼 보이지만, 실제로는 요청마다 객체가 새로 생성되고 매번 주머니(`ThreadLocal`)를 조회하는 숨은 비용이 발생합니다.
+- 따라서 꼭 필요한 로깅·인증 컨텍스트 등에 **최소화해서 사용**하고 남발하지 마세요! *(실무에서 단순 요청별 로그 ID를 찍을 때는 보통 로그 라이브러리의 **SLF4J `MDC`** 기능을 가장 많이 사용합니다.)*
 
 ---
 

@@ -239,8 +239,9 @@
     }
     [data-theme="dark"] .course-nav-btn { color: #60a5fa; }
     .course-nav-btn.next {
-      text-align: right; background: var(--surface-2); border-color: var(--border); color: var(--text-muted); opacity: 0.85;
+      text-align: right; background: rgba(13, 148, 136, 0.12); border-color: rgba(13, 148, 136, 0.35); color: #0d9488;
     }
+    [data-theme="dark"] .course-nav-btn.next { color: #2dd4bf; }
     .course-nav-btn .cn-dir { font-size: 10px; font-weight: 600; opacity: 0.8; }
     .course-nav-btn .cn-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .brand {
@@ -732,9 +733,9 @@
               <div>기본편<span class="gnb-subdesc">IoC/DI · 싱글톤 · 스캔 · 스코프</span></div>
               <span class="gnb-pill live">현재</span>
             </a>
-            <a class="gnb-sublink disabled" href="#soon" onclick="showSoon('Spring 중급편'); return false;">
+            <a class="gnb-sublink" href="https://juim21.github.io/spring-intermediate-lecture/">
               <div>중급편<span class="gnb-subdesc">Spring MVC · JPA · 트랜잭션</span></div>
-              <span class="gnb-pill">준비 중</span>
+              <span class="gnb-pill live">이동</span>
             </a>
             <a class="gnb-sublink disabled" href="#soon" onclick="showSoon('Spring 고급편'); return false;">
               <div>고급편<span class="gnb-subdesc">AOP · 캐시 · 성능 · 동시성</span></div>
@@ -775,9 +776,9 @@
         <span class="cn-dir">← 이전 코스</span>
         <span class="cn-name">☕ Java 기본</span>
       </a>
-      <a class="course-nav-btn next" href="#soon" onclick="showSoon('Spring 중급편'); return false;">
+      <a class="course-nav-btn next" href="https://juim21.github.io/spring-intermediate-lecture/">
         <span class="cn-dir">다음 코스 →</span>
-        <span class="cn-name">Spring 중급</span>
+        <span class="cn-name">🚀 Spring 중급</span>
       </a>
     </div>
   </aside>

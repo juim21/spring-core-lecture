@@ -126,6 +126,67 @@ public class FilterConfig {}
 
 ---
 
+## 🧪 직접 따라 치는 실습: `AutoAppConfig` 컴포넌트 스캔 테스트
+
+> 💡 **사전 준비 (기존 3~5강 `AppConfig`를 살리면서 진행!)**
+> 1. `src/main/java/spring/beancafecore/AutoAppConfig.java`에 `excludeFilters`로 기존 `@Configuration`(`AppConfig`)을 제외합니다.
+> 2. `MemoryMemberRepository`, `RateDiscountPolicy`, `MemberServiceImpl`, `OrderServiceImpl`에 `@Component`를 붙이고, 두 서비스의 생성자에 `@Autowired`를 붙입니다.
+
+### 1) `src/main/java/spring/beancafecore/AutoAppConfig.java`
+```java
+package spring.beancafecore;
+
+import org.springframework.context.annotation.ComponentScan;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.FilterType;
+
+@Configuration
+@ComponentScan(
+        // ✅ 기존 3~5강 AppConfig(@Configuration)와 충돌하지 않도록 스캔에서 제외!
+        excludeFilters = @ComponentScan.Filter(type = FilterType.ANNOTATION, classes = Configuration.class)
+)
+public class AutoAppConfig {
+}
+```
+
+### 2) `src/test/java/spring/beancafecore/scan/AutoAppConfigTest.java`
+```java
+package spring.beancafecore.scan;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import spring.beancafecore.AutoAppConfig;
+import spring.beancafecore.member.Grade;
+import spring.beancafecore.member.Member;
+import spring.beancafecore.member.MemberService;
+import spring.beancafecore.order.Order;
+import spring.beancafecore.order.OrderService;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class AutoAppConfigTest {
+
+    @Test
+    @DisplayName("@Bean 하나도 안 적었는데 @ComponentScan + @Autowired로 자동 조립 성공!")
+    void basicScan() {
+        AnnotationConfigApplicationContext ac =
+                new AnnotationConfigApplicationContext(AutoAppConfig.class);
+
+        MemberService memberService = ac.getBean(MemberService.class);
+        OrderService orderService = ac.getBean(OrderService.class);
+
+        memberService.join(new Member(1L, "김자동", Grade.VIP));
+        Order order = orderService.createOrder(1L, "바닐라라떼", 5000);
+
+        System.out.println("할인 금액 = " + order.getDiscountPrice() + "원");
+        assertThat(order.getDiscountPrice()).isEqualTo(500);
+    }
+}
+```
+
+---
+
 ## 🔥 5. 심화 (Deep Dive): ASM 바이트코드 스캔 원리와 부가 기능 내부 동작
 
 ### 5-1. 스프링은 클래스를 JVM에 로딩하지 않고도 어떻게 `@Component`를 찾을까? (ASM)

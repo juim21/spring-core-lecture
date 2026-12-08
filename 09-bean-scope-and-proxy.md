@@ -166,6 +166,105 @@ sequenceDiagram
 
 ---
 
+## 🧪 직접 따라 치는 실습: 프로토타입 함정 해결 & 웹 `request` 스코프 실시간 체험
+
+### 실습 A: 프로토타입 함정(`count == 2`) → `ObjectProvider` 해결(`count == 1`)
+> 📁 파일 위치: `src/test/java/spring/beancafecore/scope/SingletonWithPrototypeTest.java`
+
+```java
+package spring.beancafecore.scope;
+
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.Scope;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class SingletonWithPrototypeTest {
+
+    @Test
+    @DisplayName("1. 함정 재현: 싱글톤에 프로토타입을 직접 주입하면 매번 같은 인스턴스를 재사용한다!")
+    void singletonClientDirectInjectTrap() {
+        AnnotationConfigApplicationContext ac =
+                new AnnotationConfigApplicationContext(BadClientBean.class, PrototypeOrderTicket.class);
+
+        BadClientBean client1 = ac.getBean(BadClientBean.class);
+        int count1 = client1.logic();
+        assertThat(count1).isEqualTo(1);
+
+        BadClientBean client2 = ac.getBean(BadClientBean.class);
+        int count2 = client2.logic(); // 💥 1을 기대했지만 2가 나옴!
+        System.out.println("💥 함정 재현 결과 count2 = " + count2);
+        assertThat(count2).isEqualTo(2);
+
+        ac.close(); // 참고: 콘솔에 PrototypeOrderTicket의 @PreDestroy는 출력되지 않음!
+    }
+
+    @Test
+    @DisplayName("2. 해결: ObjectProvider로 매 호출마다 새 프로토타입 빈을 꺼낸다!")
+    void singletonClientWithProvider() {
+        AnnotationConfigApplicationContext ac =
+                new AnnotationConfigApplicationContext(GoodClientBean.class, PrototypeOrderTicket.class);
+
+        GoodClientBean client1 = ac.getBean(GoodClientBean.class);
+        assertThat(client1.logic()).isEqualTo(1);
+
+        GoodClientBean client2 = ac.getBean(GoodClientBean.class);
+        int count2 = client2.logic(); // ✅ 항상 새 프로토타입 -> 1!
+        System.out.println("✅ Provider 해결 결과 count2 = " + count2);
+        assertThat(count2).isEqualTo(1);
+
+        ac.close();
+    }
+
+    static class BadClientBean {
+        private final PrototypeOrderTicket ticket; // 생성 시점에 1번만 주입되어 고정!
+        @Autowired public BadClientBean(PrototypeOrderTicket ticket) { this.ticket = ticket; }
+        public int logic() { ticket.addCount(); return ticket.getCount(); }
+    }
+
+    static class GoodClientBean {
+        private final ObjectProvider<PrototypeOrderTicket> ticketProvider;
+        @Autowired public GoodClientBean(ObjectProvider<PrototypeOrderTicket> ticketProvider) {
+            this.ticketProvider = ticketProvider;
+        }
+        public int logic() {
+            PrototypeOrderTicket ticket = ticketProvider.getObject(); // 매번 새 빈 조회!
+            ticket.addCount();
+            return ticket.getCount();
+        }
+    }
+
+    @Scope("prototype")
+    static class PrototypeOrderTicket {
+        private int count = 0;
+        public void addCount() { count++; }
+        public int getCount() { return count; }
+        @PostConstruct public void init() { System.out.println("프로토타입 생성! " + this); }
+        @PreDestroy public void destroy() { System.out.println("❌ 절대 호출 안 됨!"); }
+    }
+}
+```
+
+### 실습 B: 브라우저에서 웹 `request` 스코프 + 프록시 직접 체험하기 🌐
+1. **`build.gradle`에 웹 의존성 1줄 추가** 후 코끼리 새로고침!
+   ```groovy
+   implementation 'org.springframework.boot:spring-boot-starter-web'
+   ```
+2. `src/main/java/spring/beancafecore/common/RequestLogger.java` 생성 (위 4절의 `@Scope(value = "request", proxyMode = ScopedProxyMode.TARGET_CLASS)` 코드 그대로!)
+3. `src/main/java/spring/beancafecore/web/OrderController.java` 생성 (위 4절의 컨트롤러 코드 그대로!)
+4. **`BeancafeCoreApplication.main()` 실행**!
+   *(⚠️ 만약 `AppConfig` 빈 이름 충돌 에러가 나면, 잠시 `AppConfig`의 `@Configuration`만 주석 처리 후 실행하세요!)*
+5. 브라우저에서 **`http://localhost:8080/order`** 접속 후 **새로고침(F5)을 3번** 눌러보세요!
+   - 콘솔에 새로고침할 때마다 **완전히 다른 UUID로 생성 → 로그 출력 → 즉시 `@PreDestroy` 종료**가 찍히는 걸 실시간으로 확인할 수 있습니다! 🎉
+
+---
+
 ## 🔥 5. 심화 (Deep Dive): 프록시 모드 비교, `RequestContextHolder` 원리 & `@Async` 함정
 
 ### 5-1. `ScopedProxyMode.TARGET_CLASS` vs `INTERFACES` (가짜 대역을 만드는 2가지 방법)

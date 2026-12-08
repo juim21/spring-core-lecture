@@ -157,6 +157,110 @@ flowchart TD
 
 ---
 
+## 🧪 직접 따라 치는 실습: 싱글톤 비교, Stateful 장애 재현 & CGLIB 확인
+
+> 📁 파일 위치: `src/test/java/spring/beancafecore/singleton/SingletonAndCglibTest.java`
+> 사용자 A가 4,500원 주문했는데 **20,000원이 출력되는 Stateful 버그**와 **`AppConfig$$SpringCGLIB`**를 콘솔에서 직접 눈으로 확인해 보세요!
+
+```java
+package spring.beancafecore.singleton;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import spring.beancafecore.AppConfig;
+import spring.beancafecore.member.MemberService;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class SingletonAndCglibTest {
+
+    @Test
+    @DisplayName("1. 순수 자바 AppConfig(매번 새 객체) vs 스프링 싱글톤 컨테이너(항상 같은 객체)")
+    void pureContainerVsSpringContainer() {
+        // 순수 자바: 호출할 때마다 다른 객체 생성!
+        AppConfig pureConfig = new AppConfig();
+        MemberService pure1 = pureConfig.memberService();
+        MemberService pure2 = pureConfig.memberService();
+        System.out.println("pure1 = " + pure1);
+        System.out.println("pure2 = " + pure2);
+        assertThat(pure1).isNotSameAs(pure2); // 서로 다른 인스턴스!
+
+        // 스프링 컨테이너: 항상 똑같은 싱글톤 인스턴스 반환!
+        ApplicationContext ac = new AnnotationConfigApplicationContext(AppConfig.class);
+        MemberService spring1 = ac.getBean("memberService", MemberService.class);
+        MemberService spring2 = ac.getBean("memberService", MemberService.class);
+        System.out.println("spring1 = " + spring1);
+        System.out.println("spring2 = " + spring2);
+        assertThat(spring1).isSameAs(spring2); // == 비교 완전 동일!
+    }
+
+    @Test
+    @DisplayName("2. Stateful 싱글톤 장애 직접 재현하기 (A가 4,500원 주문했는데 20,000원 나옴!)")
+    void statefulServiceFail() {
+        ApplicationContext ac = new AnnotationConfigApplicationContext(StatefulConfig.class);
+        StatefulOrderService serviceA = ac.getBean(StatefulOrderService.class);
+        StatefulOrderService serviceB = ac.getBean(StatefulOrderService.class);
+
+        // 사용자 A: 아메리카노 4,500원 주문
+        serviceA.order("사용자A", 4500);
+        // 사용자 B: 케이크 20,000원 주문 (싱글톤 공유 필드 price를 덮어씀!)
+        serviceB.order("사용자B", 20000);
+
+        // 사용자 A가 자기 주문 금액 조회 -> 💥 20,000원이 나옴!!
+        int userAPrice = serviceA.getPrice();
+        System.out.println("💥 사용자 A의 조회 금액 = " + userAPrice + "원 (기대값: 4500원)");
+        assertThat(userAPrice).isEqualTo(20000);
+    }
+
+    @Test
+    @DisplayName("3. @Configuration의 CGLIB 바이트코드 조작 클래스명 직접 확인")
+    void checkCglibClassName() {
+        ApplicationContext ac = new AnnotationConfigApplicationContext(AppConfig.class);
+        AppConfig bean = ac.getBean(AppConfig.class);
+
+        System.out.println("실제 등록된 AppConfig 클래스 = " + bean.getClass());
+        // 출력 예: class spring.beancafecore.AppConfig$$SpringCGLIB$$0
+        assertThat(bean.getClass().getName()).contains("SpringCGLIB");
+    }
+
+    static class StatefulOrderService {
+        private int price; // 💥 공유 가변 필드!
+
+        public void order(String name, int price) {
+            this.price = price;
+        }
+
+        public int getPrice() {
+            return price;
+        }
+    }
+
+    @Configuration
+    static class StatefulConfig {
+        @Bean
+        public StatefulOrderService statefulOrderService() {
+            return new StatefulOrderService();
+        }
+    }
+}
+```
+
+### 👀 예상 콘솔 출력
+```text
+pure1 = spring.beancafecore.member.MemberServiceImpl@6b53e23f
+pure2 = spring.beancafecore.member.MemberServiceImpl@64d2d351
+spring1 = spring.beancafecore.member.MemberServiceImpl@397fbdb
+spring2 = spring.beancafecore.member.MemberServiceImpl@397fbdb
+💥 사용자 A의 조회 금액 = 20000원 (기대값: 4500원)
+실제 등록된 AppConfig 클래스 = class spring.beancafecore.AppConfig$$SpringCGLIB$$0
+```
+
+---
+
 ## 🔥 5. 심화 (Deep Dive): JVM 싱글톤 패턴, ThreadLocal 함정, Full vs Lite Mode
 
 ### 5-1. 순수 Java에서 완벽한 싱글톤 구현법 (면접 단골)

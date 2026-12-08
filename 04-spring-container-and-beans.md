@@ -114,6 +114,106 @@ flowchart LR
 
 ---
 
+## 🧪 직접 따라 치는 실습: 스프링 빈 조회 & `BeanDefinition` 확인
+
+> 📁 파일 위치: `src/test/java/spring/beancafecore/beanfind/ApplicationContextFindTest.java`
+> 아래 코드를 그대로 붙여넣고 **초록 재생 버튼(▶)**을 눌러 콘솔 출력을 직접 확인해 보세요!
+
+```java
+package spring.beancafecore.beanfind;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.NoSuchBeanDefinitionException;
+import org.springframework.beans.factory.NoUniqueBeanDefinitionException;
+import org.springframework.beans.factory.config.BeanDefinition;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import spring.beancafecore.AppConfig;
+import spring.beancafecore.discount.DiscountPolicy;
+import spring.beancafecore.discount.FixDiscountPolicy;
+import spring.beancafecore.discount.RateDiscountPolicy;
+import spring.beancafecore.member.MemberService;
+import spring.beancafecore.member.MemberServiceImpl;
+
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+class ApplicationContextFindTest {
+
+    AnnotationConfigApplicationContext ac = new AnnotationConfigApplicationContext(AppConfig.class);
+
+    @Test
+    @DisplayName("1. 내가 등록한 애플리케이션 빈과 설계도(BeanDefinition) 모두 출력하기")
+    void findApplicationBeans() {
+        String[] beanNames = ac.getBeanDefinitionNames();
+        for (String name : beanNames) {
+            BeanDefinition bd = ac.getBeanDefinition(name);
+            // ROLE_APPLICATION: 스프링 내부 빈 빼고 내가 등록한 빈만 필터링!
+            if (bd.getRole() == BeanDefinition.ROLE_APPLICATION) {
+                Object bean = ac.getBean(name);
+                System.out.println("빈 이름 = " + name + " | 객체 = " + bean);
+                System.out.println("  └ 설계도(BeanDefinition) = " + bd);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("2. 빈 이름으로 조회 & 없는 빈 조회 시 예외 확인")
+    void findBeanByName() {
+        MemberService memberService = ac.getBean("memberService", MemberService.class);
+        assertThat(memberService).isInstanceOf(MemberServiceImpl.class);
+
+        // 없는 이름을 찾으면 NoSuchBeanDefinitionException 발생!
+        assertThrows(NoSuchBeanDefinitionException.class,
+                () -> ac.getBean("없는빈이름", MemberService.class));
+    }
+
+    @Test
+    @DisplayName("3. 같은 부모 타입(DiscountPolicy) 자식이 2개 이상이면 중복 오류 발생!")
+    void findDuplicateParentType() {
+        AnnotationConfigApplicationContext dupAc =
+                new AnnotationConfigApplicationContext(DuplicatePolicyConfig.class);
+
+        // 타입만으로 조회하면 2개가 겹쳐서 예외 발생!
+        assertThrows(NoUniqueBeanDefinitionException.class,
+                () -> dupAc.getBean(DiscountPolicy.class));
+
+        // 해결 1: 빈 이름을 함께 지정
+        DiscountPolicy ratePolicy = dupAc.getBean("rateDiscountPolicy", DiscountPolicy.class);
+        assertThat(ratePolicy).isInstanceOf(RateDiscountPolicy.class);
+
+        // 해결 2: 해당 부모 타입의 모든 자식 빈을 Map으로 한꺼번에 조회
+        Map<String, DiscountPolicy> beansOfType = dupAc.getBeansOfType(DiscountPolicy.class);
+        assertThat(beansOfType.size()).isEqualTo(2);
+        beansOfType.forEach((key, value) -> System.out.println("key = " + key + ", value = " + value));
+    }
+
+    @Configuration
+    static class DuplicatePolicyConfig {
+        @Bean
+        public DiscountPolicy fixDiscountPolicy() { return new FixDiscountPolicy(); }
+
+        @Bean
+        public DiscountPolicy rateDiscountPolicy() { return new RateDiscountPolicy(); }
+    }
+}
+```
+
+### 👀 예상 콘솔 출력
+```text
+빈 이름 = appConfig | 객체 = spring.beancafecore.AppConfig$$SpringCGLIB$$0@...
+빈 이름 = memberService | 객체 = spring.beancafecore.member.MemberServiceImpl@...
+빈 이름 = orderService | 객체 = spring.beancafecore.order.OrderServiceImpl@...
+빈 이름 = memberRepository | 객체 = spring.beancafecore.member.MemoryMemberRepository@...
+빈 이름 = discountPolicy | 객체 = spring.beancafecore.discount.RateDiscountPolicy@...
+```
+
+---
+
 ## 🔥 5. 심화 (Deep Dive): 스프링 컨테이너 내부 엔진 해부
 
 ### 5-1. 진짜 핵심 엔진: `DefaultListableBeanFactory`

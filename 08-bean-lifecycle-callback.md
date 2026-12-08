@@ -101,6 +101,86 @@ public class PaymentNetworkClient {
 
 ---
 
+## 🧪 직접 따라 치는 실습: `@PostConstruct` / `@PreDestroy` 생명주기 눈으로 확인하기
+
+> 📁 파일 위치: `src/test/java/spring/beancafecore/lifecycle/BeanLifeCycleTest.java`
+> `ac.close()`를 호출할 때 **생성자 → 의존 주입 → `@PostConstruct` 연결 → 호출 → `@PreDestroy` 종료** 순서를 콘솔에서 직접 확인해 보세요!
+
+```java
+package spring.beancafecore.lifecycle;
+
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+class BeanLifeCycleTest {
+
+    @Test
+    @DisplayName("빈 생성 -> @PostConstruct 초기화 -> 사용 -> ac.close() 시 @PreDestroy 자동 호출!")
+    void lifeCycleTest() {
+        // close() 메서드를 쓰려면 ApplicationContext 대신 ConfigurableApplicationContext 타입 사용!
+        ConfigurableApplicationContext ac =
+                new AnnotationConfigApplicationContext(LifeCycleConfig.class);
+
+        PaymentNetworkClient client = ac.getBean(PaymentNetworkClient.class);
+        client.call("아메리카노 4,500원 결제 요청");
+
+        ac.close(); // ✅ 스프링 컨테이너 종료 -> @PreDestroy 자동 호출!
+    }
+
+    @Configuration
+    static class LifeCycleConfig {
+        @Bean
+        public PaymentNetworkClient paymentNetworkClient() {
+            PaymentNetworkClient client = new PaymentNetworkClient();
+            client.setUrl("https://pay.beancafe.kr");
+            return client;
+        }
+    }
+
+    static class PaymentNetworkClient {
+        private String url;
+
+        public PaymentNetworkClient() {
+            System.out.println("1. 생성자 호출, url = " + url); // 아직 null!
+        }
+
+        public void setUrl(String url) {
+            this.url = url;
+        }
+
+        @PostConstruct
+        public void init() {
+            System.out.println("2. [@PostConstruct] 결제 서버 연결 시작: " + url);
+        }
+
+        public void call(String message) {
+            System.out.println("3. [사용] 서버(" + url + ") 전송 -> " + message);
+        }
+
+        @PreDestroy
+        public void close() {
+            System.out.println("4. [@PreDestroy] 결제 서버 연결 안전 종료: " + url);
+        }
+    }
+}
+```
+
+### 👀 예상 콘솔 출력
+```text
+1. 생성자 호출, url = null
+2. [@PostConstruct] 결제 서버 연결 시작: https://pay.beancafe.kr
+3. [사용] 서버(https://pay.beancafe.kr) 전송 -> 아메리카노 4,500원 결제 요청
+4. [@PreDestroy] 결제 서버 연결 안전 종료: https://pay.beancafe.kr
+```
+
+---
+
 ## 🔥 3. 심화 (Deep Dive): 12단계 상세 라이프사이클 & `@PostConstruct` + `@Transactional` 함정
 
 ### 3-1. 스프링 빈 내부 전체 생명주기 12단계 (면접 최상급 지식)

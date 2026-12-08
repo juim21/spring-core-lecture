@@ -156,6 +156,82 @@ public class DiscountRouterService {
 
 ---
 
+## 🧪 직접 따라 치는 실습: `@Primary` & 멀티 빈 전략 패턴 (`Map` / `List`)
+
+> 💡 **사전 준비**
+> 1. `RateDiscountPolicy` 클래스 위에 **`@Primary`**를 추가해 둡니다. *(멀티 빈이 동시에 등록될 때 `OrderServiceImpl`이 1순위로 선택하도록!)*
+> 2. 파일 위치: `src/test/java/spring/beancafecore/autowired/AllBeanTest.java`
+
+```java
+package spring.beancafecore.autowired;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import spring.beancafecore.AutoAppConfig;
+import spring.beancafecore.discount.DiscountPolicy;
+import spring.beancafecore.discount.FixDiscountPolicy;
+import spring.beancafecore.member.Grade;
+import spring.beancafecore.member.Member;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class AllBeanTest {
+
+    @Test
+    @DisplayName("고객이 선택한 할인 코드에 따라 Map에서 동적으로 할인 정책 선택 (if/else 제로!)")
+    void findAllBean() {
+        // AutoAppConfig(RateDiscountPolicy) + FixDiscountPolicy + 테스트용 서비스 함께 등록
+        ApplicationContext ac = new AnnotationConfigApplicationContext(
+                AutoAppConfig.class, FixDiscountPolicy.class, DiscountRouterService.class
+        );
+
+        DiscountRouterService router = ac.getBean(DiscountRouterService.class);
+        Member vip = new Member(1L, "김단골", Grade.VIP);
+
+        // 1) 정액 할인 선택 -> 1,000원
+        int fixDiscount = router.discount(vip, 20000, "fixDiscountPolicy");
+        assertThat(fixDiscount).isEqualTo(1000);
+
+        // 2) 정률 할인 선택 -> 2,000원 (10%)
+        int rateDiscount = router.discount(vip, 20000, "rateDiscountPolicy");
+        assertThat(rateDiscount).isEqualTo(2000);
+    }
+
+    static class DiscountRouterService {
+        private final Map<String, DiscountPolicy> policyMap;
+        private final List<DiscountPolicy> policies;
+
+        public DiscountRouterService(Map<String, DiscountPolicy> policyMap, List<DiscountPolicy> policies) {
+            this.policyMap = policyMap;
+            this.policies = policies;
+            System.out.println("policyMap = " + policyMap);
+            System.out.println("policies = " + policies);
+        }
+
+        public int discount(Member member, int price, String discountCode) {
+            DiscountPolicy discountPolicy = policyMap.get(discountCode);
+            if (discountPolicy == null) {
+                throw new IllegalArgumentException("지원하지 않는 할인 코드: " + discountCode);
+            }
+            return discountPolicy.discount(member, price);
+        }
+    }
+}
+```
+
+### 👀 예상 콘솔 출력
+```text
+policyMap = {fixDiscountPolicy=spring.beancafecore.discount.FixDiscountPolicy@..., rateDiscountPolicy=spring.beancafecore.discount.RateDiscountPolicy@...}
+policies = [spring.beancafecore.discount.FixDiscountPolicy@..., spring.beancafecore.discount.RateDiscountPolicy@...]
+```
+
+---
+
 ## 🔥 7. 심화 (Deep Dive): `@Autowired` 내부 알고리즘과 3단계 순환 참조 캐시
 
 ### 7-1. `AutowiredAnnotationBeanPostProcessor`의 빈 매칭 순서

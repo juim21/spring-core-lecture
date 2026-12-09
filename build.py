@@ -1170,9 +1170,9 @@ def build():
               <div>기본편<span class="gnb-subdesc">클래스 · 메모리 · OOP · 다형성</span></div>
               <span class="gnb-pill live">이동</span>
             </a>
-            <a class="gnb-sublink disabled" href="#soon" onclick="showSoon('Java 중급편'); return false;">
+            <a class="gnb-sublink" href="https://juim21.github.io/java-intermediate-lecture/">
               <div>중급편<span class="gnb-subdesc">컬렉션 · 예외 · 제네릭 · 람다</span></div>
-              <span class="gnb-pill">준비 중</span>
+              <span class="gnb-pill live">이동</span>
             </a>
             <a class="gnb-sublink disabled" href="#soon" onclick="showSoon('Java 고급편'); return false;">
               <div>고급편<span class="gnb-subdesc">멀티스레드 · 동시성 · I/O</span></div>
@@ -1226,9 +1226,9 @@ def build():
       {"".join(nav_items)}
     </nav>
     <div class="sidebar-footer">
-      <a class="course-nav-btn prev" href="https://juim21.github.io/java-oop-lecture/">
+      <a class="course-nav-btn prev" href="https://juim21.github.io/java-intermediate-lecture/">
         <span class="cn-dir">← 이전 코스</span>
-        <span class="cn-name">☕ Java 기본</span>
+        <span class="cn-name">☕ Java 중급</span>
       </a>
       <a class="course-nav-btn next" href="https://juim21.github.io/spring-intermediate-lecture/">
         <span class="cn-dir">다음 코스 →</span>

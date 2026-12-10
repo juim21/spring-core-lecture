@@ -688,10 +688,10 @@ def build():
     }}
     .course-nav-btn {{
       display: flex; flex-direction: column; gap: 1px; padding: 8px 9px; border-radius: 10px;
-      background: rgba(37, 99, 235, 0.10); border: 1px solid rgba(37, 99, 235, 0.32); color: #2563eb;
+      background: rgba(124, 58, 237, 0.10); border: 1px solid rgba(124, 58, 237, 0.32); color: #7c3aed;
       text-decoration: none; font-size: 12px; font-weight: 700; cursor: pointer; text-align: left;
     }}
-    [data-theme="dark"] .course-nav-btn {{ color: #60a5fa; }}
+    [data-theme="dark"] .course-nav-btn {{ color: #a78bfa; }}
     .course-nav-btn.next {{
       text-align: right; background: rgba(13, 148, 136, 0.12); border-color: rgba(13, 148, 136, 0.35); color: #0d9488;
     }}
@@ -1174,9 +1174,9 @@ def build():
               <div>중급편<span class="gnb-subdesc">컬렉션 · 예외 · 제네릭 · 람다</span></div>
               <span class="gnb-pill live">이동</span>
             </a>
-            <a class="gnb-sublink disabled" href="#soon" onclick="showSoon('Java 고급편'); return false;">
-              <div>고급편<span class="gnb-subdesc">멀티스레드 · 동시성 · I/O</span></div>
-              <span class="gnb-pill">준비 중</span>
+            <a class="gnb-sublink" href="https://juim21.github.io/java-advanced-lecture/">
+              <div>고급편<span class="gnb-subdesc">멀티스레드 · 동시성 · WAS · 리플렉션</span></div>
+              <span class="gnb-pill live">이동</span>
             </a>
           </div>
         </li>
@@ -1226,9 +1226,9 @@ def build():
       {"".join(nav_items)}
     </nav>
     <div class="sidebar-footer">
-      <a class="course-nav-btn prev" href="https://juim21.github.io/java-intermediate-lecture/">
+      <a class="course-nav-btn prev" href="https://juim21.github.io/java-advanced-lecture/">
         <span class="cn-dir">← 이전 코스</span>
-        <span class="cn-name">☕ Java 중급</span>
+        <span class="cn-name">⚡ Java 고급</span>
       </a>
       <a class="course-nav-btn next" href="https://juim21.github.io/spring-intermediate-lecture/">
         <span class="cn-dir">다음 코스 →</span>
